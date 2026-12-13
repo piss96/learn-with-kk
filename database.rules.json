@@ -1,0 +1,26 @@
+{
+  "rules": {
+    "accounts": {
+      "$emailKey": {
+        ".read": true,
+        ".write": "!data.exists() || data.child('uid').val() === newData.child('uid').val()"
+      }
+    },
+    "users": {
+      "$uid": {
+        ".read": "auth != null ? auth.uid === $uid : true",
+        ".write": "auth != null ? auth.uid === $uid : true",
+        "quotas": {
+          "$date": {
+            "generationsUsed": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 10"
+            },
+            "editsUsed": {
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 15"
+            }
+          }
+        }
+      }
+    }
+  }
+}
