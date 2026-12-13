@@ -11,9 +11,9 @@ import { TopBar } from './components/TopBar';
 import { t } from './i18n/strings';
 import {
   editOfficeDocWithAi,
-  ensureSingleModelLoaded,
   generateOfficeDocWithAi,
   getInitialAiStatus,
+  probeCloudAiStatus,
   solveHomeworkWithAi,
 } from './services/aiModelService';
 import {
@@ -28,17 +28,19 @@ import {
   signOutAccount,
   updateUserProfile,
 } from './services/firebaseService';
-import type {
-  ActiveSection,
-  AiEngineStatus,
-  DailyQuota,
-  HomeworkEntry,
-  Language,
-  OfficeDocument,
-  OfficeFormat,
-  StudioProject,
-  ThemeMode,
-  UserProfile,
+import {
+  DAILY_EDIT_LIMIT,
+  DAILY_GENERATION_LIMIT,
+  type ActiveSection,
+  type AiEngineStatus,
+  type DailyQuota,
+  type HomeworkEntry,
+  type Language,
+  type OfficeDocument,
+  type OfficeFormat,
+  type StudioProject,
+  type ThemeMode,
+  type UserProfile,
 } from './types/app';
 
 const THEME_STORAGE_KEY = 'kkstudio_theme';
@@ -109,6 +111,10 @@ export function App() {
     };
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
+    void probeCloudAiStatus(setAiStatus);
   }, []);
 
   useEffect(() => {
@@ -186,8 +192,8 @@ export function App() {
     }
   };
 
-  const handlePreloadModel = () => {
-    void ensureSingleModelLoaded(setAiStatus).catch(() => null);
+  const handleRecheckAi = () => {
+    void probeCloudAiStatus(setAiStatus);
   };
 
   const handleAddDocument = (doc: OfficeDocument) => {
@@ -227,11 +233,21 @@ export function App() {
   };
 
   const handleGenerateOffice = async (format: OfficeFormat, prompt: string) => {
-    const check = await consumeDailyQuota(activeUid, 'generation');
-    setQuota(check.quota);
-    if (!check.allowed) {
+    const currentQuota = await getDailyQuota(activeUid);
+    setQuota(currentQuota);
+    if (currentQuota.generationsUsed >= DAILY_GENERATION_LIMIT) {
       throw new Error(copy.quotaExceededGen);
     }
+
+    const generated = await generateOfficeDocWithAi({
+      format,
+      prompt,
+      lang,
+      onStatus: setAiStatus,
+    });
+
+    const consumed = await consumeDailyQuota(activeUid, 'generation');
+    setQuota(consumed.quota);
 
     void logCollectedAiUsage(activeUid, {
       task: 'office_generate',
@@ -240,21 +256,25 @@ export function App() {
       lang,
     });
 
-    const generated = await generateOfficeDocWithAi({
-      format,
-      prompt,
-      lang,
-      onStatus: setAiStatus,
-    });
     handleAddDocument(generated);
   };
 
   const handleEditOffice = async (doc: OfficeDocument, instruction: string) => {
-    const check = await consumeDailyQuota(activeUid, 'edit');
-    setQuota(check.quota);
-    if (!check.allowed) {
+    const currentQuota = await getDailyQuota(activeUid);
+    setQuota(currentQuota);
+    if (currentQuota.editsUsed >= DAILY_EDIT_LIMIT) {
       throw new Error(copy.quotaExceededEdit);
     }
+
+    const edited = await editOfficeDocWithAi({
+      doc,
+      instruction,
+      lang,
+      onStatus: setAiStatus,
+    });
+
+    const consumed = await consumeDailyQuota(activeUid, 'edit');
+    setQuota(consumed.quota);
 
     void logCollectedAiUsage(activeUid, {
       task: 'office_edit',
@@ -263,12 +283,6 @@ export function App() {
       lang,
     });
 
-    const edited = await editOfficeDocWithAi({
-      doc,
-      instruction,
-      lang,
-      onStatus: setAiStatus,
-    });
     handleUpdateDocument(edited);
   };
 
@@ -374,7 +388,7 @@ export function App() {
                   lang={lang}
                   user={user}
                   aiStatus={aiStatus}
-                  onPreloadModel={handlePreloadModel}
+                  onRecheckAi={handleRecheckAi}
                   onNavigate={setActiveSection}
                   onOpenAuth={() => setAuthOpen(true)}
                 />
@@ -386,7 +400,7 @@ export function App() {
                   lang={lang}
                   quota={quota}
                   aiStatus={aiStatus}
-                  onPreloadModel={handlePreloadModel}
+                  onRecheckAi={handleRecheckAi}
                   onGenerateWithAi={handleGenerateOffice}
                   onEditWithAi={handleEditOffice}
                   onAddDocument={handleAddDocument}
@@ -403,7 +417,7 @@ export function App() {
                   project={activeProject}
                   lang={lang}
                   aiStatus={aiStatus}
-                  onPreloadModel={handlePreloadModel}
+                  onRecheckAi={handleRecheckAi}
                   onSolveHomework={handleSolveHomework}
                   onDeleteHomeworkEntry={handleDeleteHomeworkEntry}
                 />

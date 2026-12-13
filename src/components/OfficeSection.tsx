@@ -32,7 +32,7 @@ interface OfficeSectionProps {
   lang: Language;
   quota: DailyQuota;
   aiStatus: AiEngineStatus;
-  onPreloadModel: () => void;
+  onRecheckAi: () => void;
   onGenerateWithAi: (format: OfficeFormat, prompt: string) => Promise<void>;
   onEditWithAi: (doc: OfficeDocument, instruction: string) => Promise<void>;
   onAddDocument: (doc: OfficeDocument) => void;
@@ -46,7 +46,7 @@ export function OfficeSection({
   lang,
   quota,
   aiStatus,
-  onPreloadModel,
+  onRecheckAi,
   onGenerateWithAi,
   onEditWithAi,
   onAddDocument,
@@ -163,7 +163,7 @@ export function OfficeSection({
         </div>
       </div>
 
-      <AiStatusBar status={aiStatus} lang={lang} onPreloadModel={onPreloadModel} />
+      <AiStatusBar status={aiStatus} lang={lang} onRecheck={onRecheckAi} />
 
       {feedback && (
         <div id="office-feedback-banner" className={`alert-banner ${feedback.kind}`} role="status">

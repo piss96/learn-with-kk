@@ -7,7 +7,7 @@ interface HomeSectionProps {
   lang: Language;
   user: UserProfile | null;
   aiStatus: AiEngineStatus;
-  onPreloadModel: () => void;
+  onRecheckAi: () => void;
   onNavigate: (section: ActiveSection) => void;
   onOpenAuth: () => void;
 }
@@ -16,7 +16,7 @@ export function HomeSection({
   lang,
   user,
   aiStatus,
-  onPreloadModel,
+  onRecheckAi,
   onNavigate,
   onOpenAuth,
 }: HomeSectionProps) {
@@ -68,7 +68,7 @@ export function HomeSection({
         </div>
       </section>
 
-      <AiStatusBar status={aiStatus} lang={lang} onPreloadModel={onPreloadModel} />
+      <AiStatusBar status={aiStatus} lang={lang} onRecheck={onRecheckAi} />
 
       <section aria-labelledby="home-features-heading">
         <h2 id="home-features-heading" className="section-heading">

@@ -17,7 +17,7 @@ interface HomeworkSectionProps {
   project: StudioProject;
   lang: Language;
   aiStatus: AiEngineStatus;
-  onPreloadModel: () => void;
+  onRecheckAi: () => void;
   onSolveHomework: (question: string, imageDataUrl?: string, imageName?: string) => Promise<HomeworkEntry>;
   onDeleteHomeworkEntry: (entryId: string) => void;
 }
@@ -39,7 +39,7 @@ export function HomeworkSection({
   project,
   lang,
   aiStatus,
-  onPreloadModel,
+  onRecheckAi,
   onSolveHomework,
   onDeleteHomeworkEntry,
 }: HomeworkSectionProps) {
@@ -112,7 +112,7 @@ export function HomeworkSection({
         </span>
       </div>
 
-      <AiStatusBar status={aiStatus} lang={lang} onPreloadModel={onPreloadModel} />
+      <AiStatusBar status={aiStatus} lang={lang} onRecheck={onRecheckAi} />
 
       {error && (
         <div id="homework-error-banner" className="alert-banner error" role="alert">
@@ -146,7 +146,7 @@ export function HomeworkSection({
               <div>
                 <div style={{ fontSize: '0.86rem', fontWeight: 600 }}>{imageName || 'homework.jpg'}</div>
                 <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-                  {lang === 'vi' ? 'Sẵn sàng gửi cho AI đọc ảnh' : 'Ready for on-device vision AI'}
+                  {lang === 'vi' ? 'Sẵn sàng gửi lên AI đám mây phân tích' : 'Ready for fast cloud vision AI'}
                 </div>
               </div>
             </div>

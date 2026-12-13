@@ -1,301 +1,291 @@
 import type { AiEngineStatus, Language, OfficeDocument, OfficeFormat, SheetData, SlideData } from '../types/app';
 
-export const SINGLE_MODEL_ID = 'onnx-community/Qwen3.5-0.8B-ONNX-OPT';
-const TRANSFORMERS_CDN = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@4.3.2/+esm';
+export const CLOUDFLARE_MODEL_ID = '@cf/google/gemma-4-26b-a4b-it';
+export const PUTER_FALLBACK_MODEL = 'google/gemini-3.8-flash';
+const PUTER_SCRIPT_URL = 'https://js.puter.com/v2/';
 
-interface TransformersModule {
-  AutoProcessor: {
-    from_pretrained: (modelId: string, opts?: Record<string, unknown>) => Promise<LoadedProcessor>;
-  };
-  Qwen3_5ForConditionalGeneration: {
-    from_pretrained: (modelId: string, opts?: Record<string, unknown>) => Promise<LoadedModel>;
-  };
-  RawImage: {
-    fromURL: (url: string) => Promise<LoadedImage>;
-  };
-  TextStreamer: new (
-    tokenizer: unknown,
-    opts: { skip_prompt?: boolean; skip_special_tokens?: boolean; callback_function?: (text: string) => void }
-  ) => unknown;
-}
-
-interface LoadedImage {
-  width: number;
-  height: number;
-  resize: (width: number, height: number) => Promise<LoadedImage>;
-}
-
-interface LoadedProcessor {
-  tokenizer: unknown;
-  apply_chat_template: (
-    conversation: Array<{
-      role: string;
-      content: string | Array<{ type: 'text'; text: string } | { type: 'image' }>;
-    }>,
-    opts: { add_generation_prompt?: boolean; enable_thinking?: boolean }
-  ) => string;
-  (text: string, images?: LoadedImage | null): Promise<{
-    input_ids: { dims: number[] };
-    [key: string]: unknown;
-  }>;
-  batch_decode: (
-    tokens: unknown,
-    opts: { skip_special_tokens?: boolean }
-  ) => string[];
-}
-
-interface LoadedModel {
-  generate: (opts: Record<string, unknown>) => Promise<{
-    slice: (a: null, b: [number, null]) => unknown;
-  }>;
-}
-
-let cachedMod: TransformersModule | null = null;
-let cachedProcessor: LoadedProcessor | null = null;
-let cachedModel: LoadedModel | null = null;
-let activeBackend: 'webgpu' | 'wasm' | 'none' = 'none';
-let loadPromise: Promise<void> | null = null;
-
-async function detectBestBackend(): Promise<'webgpu' | 'wasm'> {
-  try {
-    const nav = navigator as Navigator & {
-      gpu?: { requestAdapter: () => Promise<unknown | null> };
+interface PuterWindow extends Window {
+  puter?: {
+    ai?: {
+      chat: (...args: unknown[]) => Promise<unknown>;
     };
-    if (nav.gpu) {
-      const adapter = await nav.gpu.requestAdapter();
-      if (adapter) return 'webgpu';
-    }
-  } catch {
-    // Fallback to WASM
-  }
-  return 'wasm';
+  };
 }
+
+let puterLoadPromise: Promise<void> | null = null;
+let cloudflareAvailable: boolean | null = null;
+let activeCloudLabel = 'Gemma 4 26B (Cloudflare Edge)';
+let activeCloudModelId = CLOUDFLARE_MODEL_ID;
 
 export function getInitialAiStatus(): AiEngineStatus {
   return {
-    phase: 'idle',
+    phase: 'checking',
     backend: 'none',
-    progress: 0,
-    statusText: '',
-    modelId: SINGLE_MODEL_ID,
+    statusText: 'Connecting to cloud AI...',
+    modelId: CLOUDFLARE_MODEL_ID,
+    modelLabel: 'Gemma 4 26B (Cloudflare Edge)',
   };
 }
 
-export async function ensureSingleModelLoaded(
-  onStatus: (status: AiEngineStatus) => void
-): Promise<void> {
-  if (cachedProcessor && cachedModel) {
-    onStatus({
-      phase: 'ready',
-      backend: activeBackend,
-      progress: 100,
-      statusText: `Cached locally (${activeBackend.toUpperCase()})`,
-      modelId: SINGLE_MODEL_ID,
-    });
-    return;
-  }
-
-  if (loadPromise) {
-    return loadPromise;
-  }
-
-  loadPromise = (async () => {
-    try {
-      const preferred = await detectBestBackend();
-      onStatus({
-        phase: 'loading',
-        backend: preferred,
-        progress: 3,
-        statusText: `Loading Transformers.js runtime (${preferred.toUpperCase()})...`,
-        modelId: SINGLE_MODEL_ID,
-      });
-
-      const mod = (await import(/* @vite-ignore */ TRANSFORMERS_CDN)) as unknown as TransformersModule;
-      cachedMod = mod;
-
-      const fileProgress = new Map<string, number>();
-      const handleProgress = (info: { status?: string; file?: string; progress?: number }) => {
-        if (info.file && typeof info.progress === 'number') {
-          fileProgress.set(info.file, info.progress);
-        }
-        const vals = Array.from(fileProgress.values());
-        const avg =
-          vals.length > 0
-            ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length)
-            : typeof info.progress === 'number'
-            ? Math.round(info.progress)
-            : 12;
-        const shortFile = info.file ? info.file.split('/').pop() : '';
-        onStatus({
-          phase: 'loading',
-          backend: preferred,
-          progress: Math.min(99, Math.max(5, avg)),
-          statusText: `${info.status || 'Downloading'} ${shortFile}`.trim(),
-          modelId: SINGLE_MODEL_ID,
-        });
-      };
-
-      const processor = await mod.AutoProcessor.from_pretrained(SINGLE_MODEL_ID, {
-        progress_callback: handleProgress,
-      });
-
-      let model: LoadedModel;
-      let usedBackend: 'webgpu' | 'wasm' = preferred;
-      try {
-        model = await mod.Qwen3_5ForConditionalGeneration.from_pretrained(SINGLE_MODEL_ID, {
-          dtype: {
-            embed_tokens: 'q4',
-            vision_encoder: 'q4',
-            decoder_model_merged: 'q4',
-          },
-          device: preferred,
-          progress_callback: handleProgress,
-        });
-      } catch (gpuErr) {
-        if (preferred === 'webgpu') {
-          usedBackend = 'wasm';
+export async function probeCloudAiStatus(onStatus: (status: AiEngineStatus) => void): Promise<void> {
+  try {
+    const res = await fetch('/api/ai', { method: 'GET', cache: 'no-store' });
+    if (res.ok) {
+      const contentType = res.headers.get('content-type') || '';
+      if (contentType.includes('application/json')) {
+        const data = (await res.json()) as {
+          ok?: boolean;
+          model?: string;
+          modelLabel?: string;
+        };
+        if (data.ok) {
+          cloudflareAvailable = true;
+          activeCloudLabel = data.modelLabel || 'Gemma 4 26B (Cloudflare Edge)';
+          activeCloudModelId = data.model || CLOUDFLARE_MODEL_ID;
           onStatus({
-            phase: 'loading',
-            backend: 'wasm',
-            progress: 50,
-            statusText: 'WebGPU unavailable for this device — switching to CPU/WASM...',
-            modelId: SINGLE_MODEL_ID,
+            phase: 'ready',
+            backend: 'cloudflare',
+            statusText: 'Instant cloud GPU inference — zero local downloads.',
+            modelId: activeCloudModelId,
+            modelLabel: activeCloudLabel,
           });
-          model = await mod.Qwen3_5ForConditionalGeneration.from_pretrained(SINGLE_MODEL_ID, {
-            dtype: {
-              embed_tokens: 'q4',
-              vision_encoder: 'q4',
-              decoder_model_merged: 'q4',
-            },
-            device: 'wasm',
-            progress_callback: handleProgress,
-          });
-        } else {
-          throw gpuErr;
+          return;
         }
       }
-
-      cachedProcessor = processor;
-      cachedModel = model;
-      activeBackend = usedBackend;
-      onStatus({
-        phase: 'ready',
-        backend: usedBackend,
-        progress: 100,
-        statusText: `Cached locally (${usedBackend.toUpperCase()})`,
-        modelId: SINGLE_MODEL_ID,
-      });
-    } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Failed to load Qwen3.5-0.8B in this browser. Check available RAM or network access to Hugging Face.';
-      onStatus({
-        phase: 'error',
-        backend: 'none',
-        progress: 0,
-        statusText: msg,
-        modelId: SINGLE_MODEL_ID,
-      });
-      throw new Error(msg);
-    } finally {
-      loadPromise = null;
     }
-  })();
+  } catch {
+    // Endpoint not mounted (e.g. static localhost dev or third-party host)
+  }
 
-  return loadPromise;
+  cloudflareAvailable = false;
+  activeCloudLabel = 'Gemini 3.8 Flash (Puter Cloud)';
+  activeCloudModelId = PUTER_FALLBACK_MODEL;
+  onStatus({
+    phase: 'ready',
+    backend: 'puter',
+    statusText: 'Cloud AI standby via Puter Serverless (zero download, runs remotely).',
+    modelId: PUTER_FALLBACK_MODEL,
+    modelLabel: activeCloudLabel,
+  });
 }
 
-async function runSingleModelInference(params: {
+function loadPuterSdk(): Promise<void> {
+  const win = window as PuterWindow;
+  if (win.puter?.ai?.chat) return Promise.resolve();
+  if (puterLoadPromise) return puterLoadPromise;
+
+  puterLoadPromise = new Promise<void>((resolve, reject) => {
+    const existing = document.querySelector<HTMLScriptElement>(`script[src="${PUTER_SCRIPT_URL}"]`);
+    if (existing) {
+      const check = () => {
+        if ((window as PuterWindow).puter?.ai?.chat) resolve();
+        else setTimeout(check, 80);
+      };
+      check();
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = PUTER_SCRIPT_URL;
+    script.async = true;
+    script.onload = () => {
+      if ((window as PuterWindow).puter?.ai?.chat) resolve();
+      else reject(new Error('Puter Cloud SDK loaded without AI interface.'));
+    };
+    script.onerror = () => reject(new Error('Could not reach Puter Cloud SDK (js.puter.com).'));
+    document.head.appendChild(script);
+  }).finally(() => {
+    if (!(window as PuterWindow).puter?.ai?.chat) {
+      puterLoadPromise = null;
+    }
+  });
+
+  return puterLoadPromise;
+}
+
+function extractPuterResponseText(raw: unknown): string {
+  if (!raw) return '';
+  if (typeof raw === 'string') return raw.trim();
+  const obj = raw as {
+    text?: string;
+    message?: { content?: string | Array<{ text?: string }> };
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  if (typeof obj.text === 'string' && obj.text.trim()) return obj.text.trim();
+  if (typeof obj.message?.content === 'string' && obj.message.content.trim()) {
+    return obj.message.content.trim();
+  }
+  if (Array.isArray(obj.message?.content)) {
+    const joined = obj.message.content.map((p) => p?.text || '').join('').trim();
+    if (joined) return joined;
+  }
+  const choiceContent = obj.choices?.[0]?.message?.content;
+  if (typeof choiceContent === 'string' && choiceContent.trim()) return choiceContent.trim();
+  return String(raw).trim();
+}
+
+async function runViaCloudflareApi(params: {
   systemPrompt: string;
   userPrompt: string;
   imageDataUrl?: string;
-  maxNewTokens: number;
-  onStatus: (status: AiEngineStatus) => void;
-}): Promise<string> {
-  await ensureSingleModelLoaded(params.onStatus);
-  if (!cachedMod || !cachedProcessor || !cachedModel) {
-    throw new Error('AI model is not loaded.');
-  }
-
-  params.onStatus({
-    phase: 'running',
-    backend: activeBackend,
-    progress: 100,
-    statusText: 'Thinking locally with Qwen3.5-0.8B...',
-    modelId: SINGLE_MODEL_ID,
+  maxTokens: number;
+}): Promise<{ text: string; modelLabel: string }> {
+  const res = await fetch('/api/ai', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      systemPrompt: params.systemPrompt,
+      userPrompt: params.userPrompt,
+      imageDataUrl: params.imageDataUrl,
+      maxTokens: params.maxTokens,
+    }),
   });
 
-  try {
-    let resizedImg: LoadedImage | null = null;
-    const userContent: Array<{ type: 'text'; text: string } | { type: 'image' }> = [];
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    throw new Error('CLOUDFLARE_API_UNAVAILABLE');
+  }
 
-    if (params.imageDataUrl) {
-      const rawImg = await cachedMod.RawImage.fromURL(params.imageDataUrl);
-      const maxDim = 448;
-      const scale = Math.min(1, maxDim / Math.max(rawImg.width, rawImg.height));
-      const targetW = Math.max(28, Math.round((rawImg.width * scale) / 28) * 28);
-      const targetH = Math.max(28, Math.round((rawImg.height * scale) / 28) * 28);
-      resizedImg = await rawImg.resize(targetW, targetH);
-      userContent.push({ type: 'image' });
+  const data = (await res.json()) as {
+    text?: string;
+    modelLabel?: string;
+    error?: string;
+  };
+
+  if (!res.ok || !data.text) {
+    throw new Error(data.error || `Cloudflare AI error (${res.status})`);
+  }
+
+  return {
+    text: data.text.trim(),
+    modelLabel: data.modelLabel || 'Gemma 4 26B (Cloudflare Edge)',
+  };
+}
+
+async function runViaPuterCloud(params: {
+  systemPrompt: string;
+  userPrompt: string;
+  imageDataUrl?: string;
+}): Promise<{ text: string; modelLabel: string }> {
+  await loadPuterSdk();
+  const puterAi = (window as PuterWindow).puter?.ai;
+  if (!puterAi?.chat) {
+    throw new Error('Puter Cloud AI is unavailable in this browser.');
+  }
+
+  let response: unknown;
+  if (params.imageDataUrl) {
+    const combinedPrompt = `${params.systemPrompt}\n\n${params.userPrompt}`;
+    response = await puterAi.chat(combinedPrompt, params.imageDataUrl, {
+      model: PUTER_FALLBACK_MODEL,
+      normalize: true,
+    });
+  } else {
+    response = await puterAi.chat(
+      [
+        { role: 'system', content: params.systemPrompt },
+        { role: 'user', content: params.userPrompt },
+      ],
+      {
+        model: PUTER_FALLBACK_MODEL,
+        normalize: true,
+      }
+    );
+  }
+
+  const text = extractPuterResponseText(response)
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<thought>[\s\S]*?<\/thought>/gi, '')
+    .trim();
+
+  if (!text) {
+    throw new Error('Puter Cloud returned an empty response.');
+  }
+
+  return {
+    text,
+    modelLabel: 'Gemini 3.8 Flash (Puter Cloud)',
+  };
+}
+
+async function runCloudAiInference(params: {
+  systemPrompt: string;
+  userPrompt: string;
+  imageDataUrl?: string;
+  maxTokens: number;
+  onStatus: (status: AiEngineStatus) => void;
+}): Promise<{ text: string; modelLabel: string }> {
+  const preferredBackend = cloudflareAvailable === false ? 'puter' : 'cloudflare';
+  params.onStatus({
+    phase: 'running',
+    backend: preferredBackend,
+    statusText:
+      preferredBackend === 'cloudflare'
+        ? 'Running on Cloudflare Edge GPU (Gemma 4 26B)...'
+        : 'Running on Puter Cloud (Gemini 3.8 Flash)...',
+    modelId: preferredBackend === 'cloudflare' ? activeCloudModelId : PUTER_FALLBACK_MODEL,
+    modelLabel: preferredBackend === 'cloudflare' ? activeCloudLabel : 'Gemini 3.8 Flash (Puter Cloud)',
+  });
+
+  // 1. Primary: Cloudflare Pages Function -> Cloudflare Workers AI (Gemma 4 26B)
+  let cfError = '';
+  if (cloudflareAvailable !== false) {
+    try {
+      const result = await runViaCloudflareApi(params);
+      cloudflareAvailable = true;
+      activeCloudLabel = result.modelLabel;
+      params.onStatus({
+        phase: 'ready',
+        backend: 'cloudflare',
+        statusText: 'Instant cloud GPU inference — zero local downloads.',
+        modelId: activeCloudModelId,
+        modelLabel: result.modelLabel,
+      });
+      return result;
+    } catch (err) {
+      cfError = err instanceof Error ? err.message : String(err);
+      if (cfError === 'CLOUDFLARE_API_UNAVAILABLE') {
+        cloudflareAvailable = false;
+      }
     }
+  }
 
-    userContent.push({ type: 'text', text: params.userPrompt });
-
-    const conversation = [
-      { role: 'system', content: params.systemPrompt },
-      { role: 'user', content: userContent },
-    ];
-
-    const promptText = cachedProcessor.apply_chat_template(conversation, {
-      add_generation_prompt: true,
-      enable_thinking: false,
+  // 2. Automatic Cloud Backup: Puter Cloud AI (Gemini 3.8 Flash)
+  try {
+    params.onStatus({
+      phase: 'running',
+      backend: 'puter',
+      statusText: 'Routing via Puter Cloud backup (Gemini 3.8 Flash)...',
+      modelId: PUTER_FALLBACK_MODEL,
+      modelLabel: 'Gemini 3.8 Flash (Puter Cloud)',
     });
-
-    const inputs = resizedImg
-      ? await cachedProcessor(promptText, resizedImg)
-      : await cachedProcessor(promptText);
-
-    const outputs = await cachedModel.generate({
-      ...inputs,
-      max_new_tokens: params.maxNewTokens,
-      do_sample: true,
-      temperature: 0.45,
-      top_p: 0.9,
-      repetition_penalty: 1.08,
-    });
-
-    const promptLen = inputs.input_ids.dims[inputs.input_ids.dims.length - 1];
-    const decoded = cachedProcessor.batch_decode(outputs.slice(null, [promptLen, null]), {
-      skip_special_tokens: true,
-    });
-
-    const text = (decoded[0] || '').replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-
+    const backup = await runViaPuterCloud(params);
     params.onStatus({
       phase: 'ready',
-      backend: activeBackend,
-      progress: 100,
-      statusText: `Ready (${activeBackend.toUpperCase()})`,
-      modelId: SINGLE_MODEL_ID,
+      backend: 'puter',
+      statusText: 'Connected via Puter Cloud backup — zero local downloads.',
+      modelId: PUTER_FALLBACK_MODEL,
+      modelLabel: backup.modelLabel,
     });
-
-    return text;
-  } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Local AI inference failed.';
+    return backup;
+  } catch (puterErr) {
+    const puterMsg = puterErr instanceof Error ? puterErr.message : String(puterErr);
+    const combined = cfError && cfError !== 'CLOUDFLARE_API_UNAVAILABLE'
+      ? `Cloudflare Edge: ${cfError}. Backup cloud: ${puterMsg}`
+      : `Cloud AI request failed: ${puterMsg}`;
     params.onStatus({
       phase: 'error',
-      backend: activeBackend,
-      progress: 0,
-      statusText: msg,
-      modelId: SINGLE_MODEL_ID,
+      backend: 'none',
+      statusText: combined,
+      modelId: activeCloudModelId,
+      modelLabel: activeCloudLabel,
     });
-    throw new Error(msg);
+    throw new Error(combined);
   }
 }
 
 /* --------------------------------------------------------------------------
-   Tolerant Parsers for Simple Line-Based AI Outputs
+   Tolerant Parsers for Clean Structured Office & Homework Outputs
    -------------------------------------------------------------------------- */
 
 function escapeHtml(text: string): string {
@@ -311,13 +301,20 @@ function inlineMarkdownToHtml(line: string): string {
     .replace(/\*(.+?)\*/g, '<em>$1</em>');
 }
 
+function stripCodeFences(raw: string): string {
+  return raw.replace(/^```[a-zA-Z0-9_-]*\s*/gm, '').replace(/^```\s*$/gm, '').trim();
+}
+
 function parseSlidesFromText(raw: string, fallbackTitle: string): SlideData[] {
-  const lines = raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const lines = stripCodeFences(raw)
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
   const slides: SlideData[] = [];
   let current: SlideData | null = null;
 
   for (const line of lines) {
-    if (line === '---') continue;
+    if (line === '---' || line === '***') continue;
     const headingMatch = line.match(/^#{1,3}\s+(.+)$/) || line.match(/^slide\s*\d+[:.-]\s*(.+)$/i);
     if (headingMatch) {
       if (current) slides.push(current);
@@ -342,10 +339,10 @@ function parseSlidesFromText(raw: string, fallbackTitle: string): SlideData[] {
     }
 
     if (line.startsWith('>') && !current.subtitle) {
-      current.subtitle = line.replace(/^>\s*/, '').trim();
-    } else if (/^[-*•\d+.)]\s+/.test(line)) {
+      current.subtitle = line.replace(/^>\s*/, '').replace(/\*\*/g, '').trim();
+    } else if (/^[-*•]\s+|^\d+[.)]\s+/.test(line)) {
       current.bullets.push(line.replace(/^[-*•]\s+|^\d+[.)]\s+/, '').replace(/\*\*/g, '').trim());
-    } else if (!current.subtitle && current.bullets.length === 0 && line.length < 90) {
+    } else if (!current.subtitle && current.bullets.length === 0 && line.length < 95) {
       current.subtitle = line.replace(/\*\*/g, '').trim();
     } else {
       current.bullets.push(line.replace(/\*\*/g, '').trim());
@@ -368,7 +365,7 @@ function parseSlidesFromText(raw: string, fallbackTitle: string): SlideData[] {
 }
 
 function parseMarkdownToWordHtml(raw: string, fallbackTitle: string): string {
-  const lines = raw.split(/\r?\n/);
+  const lines = stripCodeFences(raw).split(/\r?\n/);
   const parts: string[] = [];
   let inUl = false;
   let inOl = false;
@@ -431,10 +428,10 @@ function parseMarkdownToWordHtml(raw: string, fallbackTitle: string): string {
 }
 
 function parseSheetFromText(raw: string, fallbackTitle: string): SheetData {
-  const lines = raw
+  const lines = stripCodeFences(raw)
     .split(/\r?\n/)
     .map((l) => l.trim())
-    .filter((l) => l && !/^\|?[\s:-]+\|?$/.test(l) && !l.startsWith('```'));
+    .filter((l) => l && !/^\|?[\s:-]+\|?$/.test(l));
 
   const parsedRows: string[][] = [];
   for (const line of lines) {
@@ -462,7 +459,7 @@ function parseSheetFromText(raw: string, fallbackTitle: string): SheetData {
   }
 
   const maxCols = Math.max(2, ...parsedRows.map((r) => r.length));
-  const normalized = parsedRows.slice(0, 35).map((r) => {
+  const normalized = parsedRows.slice(0, 40).map((r) => {
     const padded = [...r];
     while (padded.length < maxCols) padded.push('');
     return padded.slice(0, maxCols);
@@ -487,16 +484,16 @@ function serializeDocumentForAiEdit(doc: OfficeDocument): string {
   if (doc.format === 'docx') {
     const parser = new DOMParser();
     const parsed = parser.parseFromString(doc.word?.html || '', 'text/html');
-    return parsed.body.innerText.slice(0, 3200);
+    return parsed.body.innerText.slice(0, 5000);
   }
   return (doc.sheet?.rows || [])
-    .slice(0, 25)
+    .slice(0, 35)
     .map((r) => r.join(' | '))
     .join('\n');
 }
 
 /* --------------------------------------------------------------------------
-   Public High-Level Single-Model AI Operations
+   Public High-Level Cloud AI Operations (Office + Homework)
    -------------------------------------------------------------------------- */
 
 export async function generateOfficeDocWithAi(params: {
@@ -508,15 +505,15 @@ export async function generateOfficeDocWithAi(params: {
   const { format, prompt, onStatus } = params;
   const formatInstruction =
     format === 'pptx'
-      ? 'Create a clear 4 to 6 slide presentation in the same language as the user prompt. Format each slide STRICTLY as:\n# Slide Title\n> Optional short subtitle\n- Bullet point 1\n- Bullet point 2\n- Bullet point 3\nOutput ONLY the slides.'
+      ? 'Create a crisp, presentation-ready 5 to 7 slide deck in the EXACT same language as the user prompt (Vietnamese or English). Format each slide strictly as:\n# Slide Title\n> Short subtitle\n- Bullet point 1\n- Bullet point 2\n- Bullet point 3\nOutput ONLY the slides with no intro or outro chatter.'
       : format === 'docx'
-      ? 'Write a clean, well-structured document in the same language as the user prompt using Markdown headings (# Title, ## Section), paragraphs, and bullet lists (- item). Output ONLY the document content.'
-      : 'Create a practical spreadsheet table in the same language as the user prompt using pipe-separated rows (Col1 | Col2 | Col3). Include a header row and 5-10 useful rows; use simple =SUM(...) formulas where helpful. Output ONLY the table rows.';
+      ? 'Write a well-structured, polished document in the EXACT same language as the user prompt (Vietnamese or English) using clean Markdown (# Main Title, ## Section Headings, clear paragraphs, and - bullet lists). Output ONLY the document content with no preamble.'
+      : 'Create a practical, accurate spreadsheet table in the EXACT same language as the user prompt (Vietnamese or English) using pipe-separated rows (Col1 | Col2 | Col3). Include a clear header row and 6-12 meaningful rows. Use Excel formulas like =SUM(B2:B7) or =B2*C2 where numeric totals apply. Output ONLY the table rows with no extra commentary.';
 
-  const raw = await runSingleModelInference({
-    systemPrompt: `You are KK Studio Office AI. Follow formatting instructions concisely and accurately.\n${formatInstruction}`,
+  const { text: raw } = await runCloudAiInference({
+    systemPrompt: `You are KK Studio Office AI. Produce clean, ready-to-export office content.\n${formatInstruction}`,
     userPrompt: prompt,
-    maxNewTokens: 640,
+    maxTokens: 1500,
     onStatus,
   });
 
@@ -576,15 +573,15 @@ export async function editOfficeDocWithAi(params: {
 
   const formatRule =
     doc.format === 'pptx'
-      ? 'Return the FULL revised presentation using "# Slide Title", optional "> Subtitle", and "- Bullet" lines.'
+      ? 'Return the FULL revised presentation using "# Slide Title", optional "> Subtitle", and "- Bullet" lines. Output ONLY the slides.'
       : doc.format === 'docx'
-      ? 'Return the FULL revised document in clean Markdown (# Title, ## Headings, paragraphs, - bullets).'
-      : 'Return the FULL revised table using pipe-separated rows (Col1 | Col2 | Col3).';
+      ? 'Return the FULL revised document in clean Markdown (# Title, ## Headings, paragraphs, - bullets). Output ONLY the document.'
+      : 'Return the FULL revised table using pipe-separated rows (Col1 | Col2 | Col3) with Excel formulas preserved/updated where appropriate. Output ONLY the table rows.';
 
-  const raw = await runSingleModelInference({
-    systemPrompt: `You are KK Studio Office AI editor. Apply the user's requested edit cleanly in the same language. ${formatRule}`,
+  const { text: raw } = await runCloudAiInference({
+    systemPrompt: `You are KK Studio Office AI editor. Apply the user's requested edit cleanly in the same language as the document/instruction. ${formatRule}`,
     userPrompt: `Current file ("${doc.title}"):\n${currentSerialized}\n\nEdit instruction:\n${instruction}`,
-    maxNewTokens: 640,
+    maxTokens: 1500,
     onStatus,
   });
 
@@ -611,9 +608,9 @@ export async function editOfficeDocWithAi(params: {
 }
 
 function parseHomeworkResponse(raw: string, lang: Language): { answer: string; whyAndHow: string } {
-  const normalized = raw.trim();
+  const normalized = stripCodeFences(raw).trim();
   const match = normalized.match(
-    /(?:^|\n)(?:\*\*)?(?:ANSWER|ĐÁP ÁN)(?:\*\*)?\s*:?\s*([\s\S]*?)(?:\n(?:\*\*)?(?:WHY\s*(?:&|AND)\s*HOW|WHY_AND_HOW|GIẢI THÍCH|TẠI SAO\s*(?:&|VÀ)\s*CÁCH LÀM)(?:\*\*)?\s*:?\s*([\s\S]*))$/i
+    /(?:^|\n)(?:\*\*|#{1,3}\s*)?(?:ANSWER|ĐÁP ÁN)(?:\*\*)?\s*:?\s*([\s\S]*?)(?:\n(?:\*\*|#{1,3}\s*)?(?:WHY\s*(?:&|AND)\s*HOW|WHY_AND_HOW|GIẢI THÍCH|TẠI SAO\s*(?:&|VÀ)\s*CÁCH LÀM)(?:\*\*)?\s*:?\s*([\s\S]*))$/i
   );
 
   if (match && match[1]?.trim() && match[2]?.trim()) {
@@ -623,10 +620,10 @@ function parseHomeworkResponse(raw: string, lang: Language): { answer: string; w
     };
   }
 
-  const splitIdx = normalized.search(/\n\s*(?:Why|How|Explanation|Step\s*1|Giải thích|Cách làm|Bước\s*1)/i);
+  const splitIdx = normalized.search(/\n\s*(?:\*\*|#{1,3}\s*)?(?:Why|How|Explanation|Step\s*1|Giải thích|Cách làm|Bước\s*1)/i);
   if (splitIdx > 12) {
     return {
-      answer: normalized.slice(0, splitIdx).replace(/^(?:\*\*)?(?:ANSWER|ĐÁP ÁN)(?:\*\*)?\s*:?\s*/i, '').trim(),
+      answer: normalized.slice(0, splitIdx).replace(/^(?:\*\*|#{1,3}\s*)?(?:ANSWER|ĐÁP ÁN)(?:\*\*)?\s*:?\s*/i, '').trim(),
       whyAndHow: normalized.slice(splitIdx).trim(),
     };
   }
@@ -644,7 +641,7 @@ function parseHomeworkResponse(raw: string, lang: Language): { answer: string; w
     whyAndHow:
       lang === 'vi'
         ? 'Hãy thử tải ảnh rõ nét hơn hoặc mô tả thêm đề bài để AI giải thích từng bước chi tiết hơn.'
-        : 'Try uploading a sharper photo or adding a brief text description so the model can walk through each step in detail.',
+        : 'Try uploading a sharper photo or adding a brief text description so the AI can walk through each step in detail.',
   };
 }
 
@@ -658,21 +655,21 @@ export async function solveHomeworkWithAi(params: {
   const userText =
     question.trim() ||
     (lang === 'vi'
-      ? 'Hãy đọc bài tập trong ảnh này, đưa ra đáp án chính xác rồi giải thích tại sao và cách làm từng bước.'
-      : 'Read the homework problem in this image, give the final answer first, and then explain why and how step by step.');
+      ? 'Hãy đọc kỹ đề bài tập trong ảnh này, đưa ra đáp án chính xác trước, rồi giải thích tại sao và cách làm từng bước thật rõ ràng.'
+      : 'Carefully read the homework problem in this image, give the direct final answer first, and then explain why it is correct and how to solve it step by step.');
 
-  const raw = await runSingleModelInference({
+  const { text: raw, modelLabel } = await runCloudAiInference({
     systemPrompt:
-      'You are KK Studio Homework Helper. Respond in the same language as the student question (Vietnamese or English). Always format your reply with EXACTLY two sections:\nANSWER:\n<direct, clear final answer>\n\nWHY_AND_HOW:\n<step-by-step explanation of why this answer is right and how to solve it>',
+      'You are KK Studio Homework Solver. Respond in the same language as the student question or image text (Vietnamese or English). Always structure your response into EXACTLY two clearly labeled sections:\nANSWER:\n<direct, clear final answer>\n\nWHY_AND_HOW:\n<clear step-by-step explanation of why this answer is correct and how to solve the problem>',
     userPrompt: userText,
     imageDataUrl,
-    maxNewTokens: 580,
+    maxTokens: 1400,
     onStatus,
   });
 
   const parsed = parseHomeworkResponse(raw, lang);
   return {
     ...parsed,
-    modelLabel: `Qwen3.5-0.8B (${activeBackend.toUpperCase()})`,
+    modelLabel,
   };
 }

@@ -1,16 +1,25 @@
-import { Cpu, Download, Loader2 } from 'lucide-react';
+import { Cloud, Loader2, RefreshCw } from 'lucide-react';
 import { t } from '../i18n/strings';
 import type { AiEngineStatus, Language } from '../types/app';
 
 interface AiStatusBarProps {
   status: AiEngineStatus;
   lang: Language;
-  onPreloadModel: () => void;
+  onRecheck: () => void;
 }
 
-export function AiStatusBar({ status, lang, onPreloadModel }: AiStatusBarProps) {
+export function AiStatusBar({ status, lang, onRecheck }: AiStatusBarProps) {
   const copy = t(lang);
-  const isBusy = status.phase === 'loading' || status.phase === 'running';
+  const isBusy = status.phase === 'checking' || status.phase === 'running';
+
+  const heading =
+    status.phase === 'running'
+      ? copy.aiRunning
+      : status.phase === 'checking'
+      ? copy.aiChecking
+      : status.phase === 'error'
+      ? copy.aiErrorTitle
+      : `${copy.aiReady} · ${status.modelLabel}`;
 
   return (
     <div id="ai-engine-status-bar" className="glass-panel ai-status-bar">
@@ -19,7 +28,7 @@ export function AiStatusBar({ status, lang, onPreloadModel }: AiStatusBarProps) 
           className={`status-dot ${
             status.phase === 'ready'
               ? 'ready'
-              : status.phase === 'loading' || status.phase === 'running'
+              : isBusy
               ? 'loading'
               : status.phase === 'error'
               ? 'error'
@@ -28,14 +37,8 @@ export function AiStatusBar({ status, lang, onPreloadModel }: AiStatusBarProps) 
         />
         <div className="ai-status-text">
           <div className="ai-status-title">
-            <Cpu size={14} />
-            <span>
-              {status.phase === 'ready'
-                ? `${copy.aiReady} · ${status.backend.toUpperCase()}`
-                : status.phase === 'running'
-                ? copy.aiRunning
-                : copy.aiIdle}
-            </span>
+            <Cloud size={14} />
+            <span>{heading}</span>
           </div>
           <div className="ai-status-sub">
             {status.statusText || copy.aiHint}
@@ -44,25 +47,23 @@ export function AiStatusBar({ status, lang, onPreloadModel }: AiStatusBarProps) 
       </div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-        {status.phase === 'loading' && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <div className="progress-track" role="progressbar" aria-valuenow={status.progress} aria-valuemin={0} aria-valuemax={100}>
-              <div className="progress-fill" style={{ width: `${Math.max(4, status.progress)}%` }} />
-            </div>
-            <span style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem' }}>{status.progress}%</span>
-          </div>
-        )}
+        <span className="pill-badge" style={{ fontFamily: 'var(--font-mono)', fontSize: '0.7rem' }}>
+          {status.backend === 'cloudflare'
+            ? 'Cloudflare GPU'
+            : status.backend === 'puter'
+            ? 'Puter Cloud'
+            : 'Cloud AI'}
+        </span>
 
-        {(status.phase === 'idle' || status.phase === 'error') && (
+        {status.phase === 'error' && (
           <button
-            id="preload-ai-model-btn"
+            id="recheck-ai-btn"
             type="button"
             className="btn btn-sm"
-            onClick={onPreloadModel}
-            disabled={isBusy}
+            onClick={onRecheck}
           >
-            <Download size={14} />
-            <span>{copy.aiLoadBtn}</span>
+            <RefreshCw size={13} />
+            <span>{copy.aiRetryBtn}</span>
           </button>
         )}
 

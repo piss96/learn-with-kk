@@ -73,12 +73,12 @@ export interface StudioProject {
   homework: HomeworkEntry[];
 }
 
-export type AiEnginePhase = 'idle' | 'loading' | 'ready' | 'running' | 'error';
+export type AiEnginePhase = 'checking' | 'ready' | 'running' | 'error';
 
 export interface AiEngineStatus {
   phase: AiEnginePhase;
-  backend: 'webgpu' | 'wasm' | 'none';
-  progress: number;
+  backend: 'cloudflare' | 'puter' | 'none';
   statusText: string;
   modelId: string;
+  modelLabel: string;
 }
