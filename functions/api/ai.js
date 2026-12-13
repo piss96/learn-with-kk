@@ -67,14 +67,17 @@ async function runWorkersAiModel(env, modelId, modelLabel, { systemPrompt, userP
     { role: 'user', content: userContent },
   ];
 
-  const clampedTokens = Math.min(Math.max(Number(maxTokens) || 1600, 320), 3200);
+  const clampedTokens = Math.min(Math.max(Number(maxTokens) || 1400, 320), 2200);
   const payload =
     modelId === PRIMARY_MODEL
       ? {
           messages,
-          max_completion_tokens: Math.max(clampedTokens, 2000),
+          max_completion_tokens: clampedTokens,
           temperature: 0.35,
           reasoning_effort: 'low',
+          chat_template_kwargs: {
+            enable_thinking: false,
+          },
         }
       : {
           messages,
