@@ -136,7 +136,14 @@ export async function initializeLocalEngine(
 
   if (modelMeta.runtime === 'WASM / CPU (Transformers.js)') {
     onProgress?.(`Downloading ${modelMeta.name} ONNX weights to browser cache...`, 8);
-    const transformers = await import('@huggingface/transformers');
+    const cdnUrl = 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.8.1';
+    const transformers = (await import(/* @vite-ignore */ cdnUrl)) as {
+      pipeline: (
+        task: string,
+        model: string,
+        opts: Record<string, unknown>
+      ) => Promise<unknown>;
+    };
     const pipe = await transformers.pipeline('text-generation', modelMeta.modelRepoId!, {
       dtype: 'q4',
       progress_callback: (p: { status?: string; progress?: number; file?: string }) => {

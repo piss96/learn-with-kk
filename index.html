@@ -41,5 +41,27 @@
   <body>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
+    <script>
+      window.addEventListener('load', function () {
+        setTimeout(function () {
+          var root = document.getElementById('root');
+          var rawEntry = document.querySelector('script[src="/src/main.tsx"]');
+          if (root && root.children.length === 0 && rawEntry && location.hostname !== 'localhost') {
+            document.body.style.cssText =
+              'margin:0;min-height:100vh;display:grid;place-items:center;background:#0e1013;color:#f5f3ec;font-family:system-ui,sans-serif;padding:24px;';
+            root.innerHTML =
+              '<div style="max-width:540px;background:#17191e;border:1px solid rgba(255,255,255,0.12);border-radius:20px;padding:28px;line-height:1.6;">' +
+              '<h2 style="margin:0 0 10px;font-size:20px;color:#d9f05b;">Cloudflare Pages Build Step Needed</h2>' +
+              '<p style="margin:0 0 14px;color:#b4bac6;font-size:14.5px;">This site is currently serving the unbuilt repository root (<code>/src/main.tsx</code>) instead of the compiled Vite bundle.</p>' +
+              '<div style="background:#111317;border-radius:12px;padding:14px 16px;font-size:13.5px;color:#e8e6df;">' +
+              'In <strong>Cloudflare Workers &amp; Pages → learnwithkk → Settings → Build</strong>, set:<br/>' +
+              '• <strong>Build command:</strong> <code>npm run build</code><br/>' +
+              '• <strong>Build output directory:</strong> <code>dist</code><br/>' +
+              'Then click <strong>Save</strong> and <strong>Retry deployment</strong>.' +
+              '</div></div>';
+          }
+        }, 1800);
+      });
+    </script>
   </body>
 </html>

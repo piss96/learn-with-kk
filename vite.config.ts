@@ -4,7 +4,7 @@ import { defineConfig } from 'vite';
 export default defineConfig({
   plugins: [react()],
   optimizeDeps: {
-    exclude: ['onnxruntime-node', '@mlc-ai/web-llm', '@huggingface/transformers'],
+    exclude: ['@mlc-ai/web-llm'],
   },
   build: {
     target: 'esnext',
