@@ -1,4 +1,5 @@
-const PRIMARY_MODEL = '@cf/google/gemma-4-26b-a4b-it';
+const PRIMARY_MODEL = '@cf/qwen/qwen3.8-27b';
+const SECONDARY_MODEL = '@cf/google/gemma-4-26b-a4b-it';
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -53,7 +54,7 @@ function extractWorkersAiText(result) {
   return '';
 }
 
-async function runCloudflareWorkersAi(env, { systemPrompt, userPrompt, imageDataUrl, maxTokens }) {
+async function runWorkersAiModel(env, modelId, modelLabel, { systemPrompt, userPrompt, imageDataUrl, maxTokens }) {
   const userContent = imageDataUrl
     ? [
         { type: 'text', text: userPrompt },
@@ -66,26 +67,35 @@ async function runCloudflareWorkersAi(env, { systemPrompt, userPrompt, imageData
     { role: 'user', content: userContent },
   ];
 
-  const payload = {
-    messages,
-    max_completion_tokens: Math.min(Math.max(Number(maxTokens) || 1200, 256), 2400),
-    temperature: 0.35,
-    chat_template_kwargs: {
-      enable_thinking: false,
-    },
-  };
+  const clampedTokens = Math.min(Math.max(Number(maxTokens) || 1600, 320), 3200);
+  const payload =
+    modelId === PRIMARY_MODEL
+      ? {
+          messages,
+          max_completion_tokens: Math.max(clampedTokens, 2000),
+          temperature: 0.35,
+          reasoning_effort: 'low',
+        }
+      : {
+          messages,
+          max_completion_tokens: clampedTokens,
+          temperature: 0.35,
+          chat_template_kwargs: {
+            enable_thinking: false,
+          },
+        };
 
-  const result = await env.AI.run(PRIMARY_MODEL, payload);
+  const result = await env.AI.run(modelId, payload);
   const text = extractWorkersAiText(result);
   if (!text) {
-    throw new Error('Workers AI returned an empty response.');
+    throw new Error(`${modelId} returned an empty response.`);
   }
 
   return {
     text,
     provider: 'cloudflare-workers-ai',
-    model: PRIMARY_MODEL,
-    modelLabel: 'Gemma 4 26B (Cloudflare Edge)',
+    model: modelId,
+    modelLabel,
   };
 }
 
@@ -117,7 +127,7 @@ async function runOptionalGeminiFallback(env, { systemPrompt, userPrompt, imageD
         contents: [{ role: 'user', parts }],
         generationConfig: {
           temperature: 0.35,
-          maxOutputTokens: Math.min(Math.max(Number(maxTokens) || 1200, 256), 2400),
+          maxOutputTokens: Math.min(Math.max(Number(maxTokens) || 1600, 320), 3200),
         },
       }),
     }
@@ -155,7 +165,7 @@ export async function onRequestGet(context) {
     provider: hasWorkersAi ? 'cloudflare-workers-ai' : hasGemini ? 'gemini-api' : 'none',
     model: hasWorkersAi ? PRIMARY_MODEL : hasGemini ? env.GEMINI_MODEL || 'gemini-3.1-flash-lite' : null,
     modelLabel: hasWorkersAi
-      ? 'Gemma 4 26B (Cloudflare Edge)'
+      ? 'Qwen 3.8 27B (Cloudflare Edge)'
       : hasGemini
       ? `${env.GEMINI_MODEL || 'gemini-3.1-flash-lite'} (Cloud API)`
       : 'Unbound',
@@ -178,7 +188,7 @@ export async function onRequestPost(context) {
     typeof body?.imageDataUrl === 'string' && body.imageDataUrl.startsWith('data:image/')
       ? body.imageDataUrl
       : undefined;
-  const maxTokens = body?.maxTokens || 1400;
+  const maxTokens = body?.maxTokens || 1800;
 
   if (!userPrompt && !imageDataUrl) {
     return jsonResponse({ error: 'Prompt or image is required.' }, 400);
@@ -187,16 +197,35 @@ export async function onRequestPost(context) {
   const errors = [];
 
   if (env && env.AI) {
+    const reqArgs = {
+      systemPrompt: systemPrompt || 'You are a helpful assistant.',
+      userPrompt: userPrompt || 'Analyze this image.',
+      imageDataUrl,
+      maxTokens,
+    };
+
     try {
-      const output = await runCloudflareWorkersAi(env, {
-        systemPrompt: systemPrompt || 'You are a helpful assistant.',
-        userPrompt: userPrompt || 'Analyze this image.',
-        imageDataUrl,
-        maxTokens,
-      });
+      const output = await runWorkersAiModel(
+        env,
+        PRIMARY_MODEL,
+        'Qwen 3.8 27B (Cloudflare Edge)',
+        reqArgs
+      );
       return jsonResponse(output, 200);
     } catch (err) {
-      errors.push(`Workers AI: ${err instanceof Error ? err.message : String(err)}`);
+      errors.push(`Qwen 3.8 27B: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    try {
+      const fallbackOutput = await runWorkersAiModel(
+        env,
+        SECONDARY_MODEL,
+        'Gemma 4 26B (Cloudflare Edge)',
+        reqArgs
+      );
+      return jsonResponse(fallbackOutput, 200);
+    } catch (err) {
+      errors.push(`Gemma 4 26B: ${err instanceof Error ? err.message : String(err)}`);
     }
   } else {
     errors.push('Workers AI binding (AI) is not attached in this environment.');

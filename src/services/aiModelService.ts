@@ -1,6 +1,19 @@
-import type { AiEngineStatus, Language, OfficeDocument, OfficeFormat, SheetData, SlideData } from '../types/app';
+import type {
+  AiEngineStatus,
+  FunAbcdQuestion,
+  FunGamePack,
+  FunMemoryPair,
+  FunScrambleItem,
+  FunTrueFalseItem,
+  Language,
+  LessonFocus,
+  OfficeDocument,
+  OfficeFormat,
+  SheetData,
+  SlideData,
+} from '../types/app';
 
-export const CLOUDFLARE_MODEL_ID = '@cf/google/gemma-4-26b-a4b-it';
+export const CLOUDFLARE_MODEL_ID = '@cf/qwen/qwen3.8-27b';
 export const PUTER_FALLBACK_MODEL = 'google/gemini-3.8-flash';
 const PUTER_SCRIPT_URL = 'https://js.puter.com/v2/';
 
@@ -14,7 +27,7 @@ interface PuterWindow extends Window {
 
 let puterLoadPromise: Promise<void> | null = null;
 let cloudflareAvailable: boolean | null = null;
-let activeCloudLabel = 'Gemma 4 26B (Cloudflare Edge)';
+let activeCloudLabel = 'Qwen 3.8 27B (Cloudflare Edge)';
 let activeCloudModelId = CLOUDFLARE_MODEL_ID;
 
 export function getInitialAiStatus(): AiEngineStatus {
@@ -23,7 +36,7 @@ export function getInitialAiStatus(): AiEngineStatus {
     backend: 'none',
     statusText: 'Connecting to cloud AI...',
     modelId: CLOUDFLARE_MODEL_ID,
-    modelLabel: 'Gemma 4 26B (Cloudflare Edge)',
+    modelLabel: 'Qwen 3.8 27B (Cloudflare Edge)',
   };
 }
 
@@ -40,7 +53,7 @@ export async function probeCloudAiStatus(onStatus: (status: AiEngineStatus) => v
         };
         if (data.ok) {
           cloudflareAvailable = true;
-          activeCloudLabel = data.modelLabel || 'Gemma 4 26B (Cloudflare Edge)';
+          activeCloudLabel = data.modelLabel || 'Qwen 3.8 27B (Cloudflare Edge)';
           activeCloudModelId = data.model || CLOUDFLARE_MODEL_ID;
           onStatus({
             phase: 'ready',
@@ -158,7 +171,7 @@ async function runViaCloudflareApi(params: {
 
   return {
     text: data.text.trim(),
-    modelLabel: data.modelLabel || 'Gemma 4 26B (Cloudflare Edge)',
+    modelLabel: data.modelLabel || 'Qwen 3.8 27B (Cloudflare Edge)',
   };
 }
 
@@ -221,13 +234,13 @@ async function runCloudAiInference(params: {
     backend: preferredBackend,
     statusText:
       preferredBackend === 'cloudflare'
-        ? 'Running on Cloudflare Edge GPU (Gemma 4 26B)...'
+        ? `Running on Cloudflare Edge GPU (${activeCloudLabel.split(' (')[0]})...`
         : 'Running on Puter Cloud (Gemini 3.8 Flash)...',
     modelId: preferredBackend === 'cloudflare' ? activeCloudModelId : PUTER_FALLBACK_MODEL,
     modelLabel: preferredBackend === 'cloudflare' ? activeCloudLabel : 'Gemini 3.8 Flash (Puter Cloud)',
   });
 
-  // 1. Primary: Cloudflare Pages Function -> Cloudflare Workers AI (Gemma 4 26B)
+  // 1. Primary: Cloudflare Pages Function -> Qwen 3.8 27B (auto-falls back to Gemma 4 26B server-side)
   let cfError = '';
   if (cloudflareAvailable !== false) {
     try {
@@ -270,9 +283,10 @@ async function runCloudAiInference(params: {
     return backup;
   } catch (puterErr) {
     const puterMsg = puterErr instanceof Error ? puterErr.message : String(puterErr);
-    const combined = cfError && cfError !== 'CLOUDFLARE_API_UNAVAILABLE'
-      ? `Cloudflare Edge: ${cfError}. Backup cloud: ${puterMsg}`
-      : `Cloud AI request failed: ${puterMsg}`;
+    const combined =
+      cfError && cfError !== 'CLOUDFLARE_API_UNAVAILABLE'
+        ? `Cloudflare Edge: ${cfError}. Backup cloud: ${puterMsg}`
+        : `Cloud AI request failed: ${puterMsg}`;
     params.onStatus({
       phase: 'error',
       backend: 'none',
@@ -285,14 +299,11 @@ async function runCloudAiInference(params: {
 }
 
 /* --------------------------------------------------------------------------
-   Tolerant Parsers for Clean Structured Office & Homework Outputs
+   Tolerant Parsers for Office, Homework, Lesson, and Fun Game Packs
    -------------------------------------------------------------------------- */
 
 function escapeHtml(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;');
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 function inlineMarkdownToHtml(line: string): string {
@@ -493,7 +504,7 @@ function serializeDocumentForAiEdit(doc: OfficeDocument): string {
 }
 
 /* --------------------------------------------------------------------------
-   Public High-Level Cloud AI Operations (Office + Homework)
+   1. Office Generation & Editing
    -------------------------------------------------------------------------- */
 
 export async function generateOfficeDocWithAi(params: {
@@ -513,7 +524,7 @@ export async function generateOfficeDocWithAi(params: {
   const { text: raw } = await runCloudAiInference({
     systemPrompt: `You are KK Studio Office AI. Produce clean, ready-to-export office content.\n${formatInstruction}`,
     userPrompt: prompt,
-    maxTokens: 1500,
+    maxTokens: 1600,
     onStatus,
   });
 
@@ -581,7 +592,7 @@ export async function editOfficeDocWithAi(params: {
   const { text: raw } = await runCloudAiInference({
     systemPrompt: `You are KK Studio Office AI editor. Apply the user's requested edit cleanly in the same language as the document/instruction. ${formatRule}`,
     userPrompt: `Current file ("${doc.title}"):\n${currentSerialized}\n\nEdit instruction:\n${instruction}`,
-    maxTokens: 1500,
+    maxTokens: 1600,
     onStatus,
   });
 
@@ -606,6 +617,10 @@ export async function editOfficeDocWithAi(params: {
     updatedAt: now,
   };
 }
+
+/* --------------------------------------------------------------------------
+   2. Homework Solver (Text + Photo -> Answer + Why & How)
+   -------------------------------------------------------------------------- */
 
 function parseHomeworkResponse(raw: string, lang: Language): { answer: string; whyAndHow: string } {
   const normalized = stripCodeFences(raw).trim();
@@ -663,7 +678,7 @@ export async function solveHomeworkWithAi(params: {
       'You are KK Studio Homework Solver. Respond in the same language as the student question or image text (Vietnamese or English). Write math in clean, easy-to-read plain text with Unicode symbols (×, ÷, ², √, ≠, ≤, ≥) — do NOT use LaTeX $...$ or \\frac syntax. Always structure your response into EXACTLY two clearly labeled sections:\nANSWER:\n<direct, clear final answer>\n\nWHY_AND_HOW:\n<clear step-by-step explanation of why this answer is correct and how to solve the problem>',
     userPrompt: userText,
     imageDataUrl,
-    maxTokens: 1400,
+    maxTokens: 1600,
     onStatus,
   });
 
@@ -671,5 +686,268 @@ export async function solveHomeworkWithAi(params: {
   return {
     ...parsed,
     modelLabel,
+  };
+}
+
+/* --------------------------------------------------------------------------
+   3. Lesson Coach (Topic / Subject -> Answer + How To Do It + How To Improve)
+   -------------------------------------------------------------------------- */
+
+function parseLessonResponse(raw: string, lang: Language): {
+  answer: string;
+  howToDo: string;
+  howToImprove: string;
+} {
+  const text = stripCodeFences(raw).trim();
+  const ansMatch = text.match(
+    /(?:^|\n)(?:\*\*|#{1,3}\s*)?(?:ANSWER|EXPLANATION|GIẢI ĐÁP|KIẾN THỨC)(?:\*\*)?\s*:?\s*([\s\S]*?)(?=\n(?:\*\*|#{1,3}\s*)?(?:HOW_TO_DO|HOW TO DO IT|CÁCH LÀM|HƯỚNG DẪN)|$)/i
+  );
+  const howMatch = text.match(
+    /(?:^|\n)(?:\*\*|#{1,3}\s*)?(?:HOW_TO_DO|HOW TO DO IT|CÁCH LÀM|HƯỚNG DẪN)(?:\*\*)?\s*:?\s*([\s\S]*?)(?=\n(?:\*\*|#{1,3}\s*)?(?:HOW_TO_IMPROVE|WHAT TO DO TO IMPROVE|CÁCH CẢI THIỆN|NÂNG CAO)|$)/i
+  );
+  const impMatch = text.match(
+    /(?:^|\n)(?:\*\*|#{1,3}\s*)?(?:HOW_TO_IMPROVE|WHAT TO DO TO IMPROVE|CÁCH CẢI THIỆN|NÂNG CAO)(?:\*\*)?\s*:?\s*([\s\S]*)$/i
+  );
+
+  if (ansMatch?.[1]?.trim() && (howMatch?.[1]?.trim() || impMatch?.[1]?.trim())) {
+    return {
+      answer: ansMatch[1].trim(),
+      howToDo:
+        howMatch?.[1]?.trim() ||
+        (lang === 'vi'
+          ? 'Áp dụng các khái niệm ở phần trên vào một ví dụ thực tế nhỏ trước khi mở rộng.'
+          : 'Apply the core ideas above on one small hands-on example first, then scale up.'),
+      howToImprove:
+        impMatch?.[1]?.trim() ||
+        (lang === 'vi'
+          ? 'Ôn lại khái niệm chính bằng cách tự giảng lại bằng lời của bạn và luyện tập ở mục Fun.'
+          : 'Strengthen mastery by explaining the concept in your own words and practicing in the Fun section.'),
+    };
+  }
+
+  const blocks = text.split(/\n{2,}/).filter(Boolean);
+  return {
+    answer: blocks[0] || text,
+    howToDo:
+      blocks[1] ||
+      (lang === 'vi'
+        ? 'Hãy chia nhỏ chủ đề thành từng bước thực hành ngắn.'
+        : 'Break the topic into small hands-on steps and test each one.'),
+    howToImprove:
+      blocks.slice(2).join('\n\n') ||
+      (lang === 'vi'
+        ? 'Luyện tập đều đặn và kiểm tra lại kiến thức qua các trò chơi tương tác ở mục Fun.'
+        : 'Practice consistently and test your retention with interactive games in Fun.'),
+  };
+}
+
+export async function askLessonCoachWithAi(params: {
+  topic: string;
+  question: string;
+  focus: LessonFocus;
+  lang: Language;
+  onStatus: (status: AiEngineStatus) => void;
+}): Promise<{ answer: string; howToDo: string; howToImprove: string; modelLabel: string }> {
+  const { topic, question, focus, lang, onStatus } = params;
+
+  const focusHint =
+    focus === 'explain'
+      ? 'Put extra depth into clear conceptual explanation and relatable examples.'
+      : focus === 'how_to'
+      ? 'Put extra depth into actionable, numbered step-by-step execution.'
+      : focus === 'improve'
+      ? 'Put extra depth into concrete improvement habits, common pitfalls to avoid, and practice drills.'
+      : 'Balance all three sections thoroughly and practically.';
+
+  const userPrompt = question.trim()
+    ? `Topic / Subject: ${topic.trim()}\nQuestion / Goal: ${question.trim()}`
+    : `Topic / Subject: ${topic.trim()}\nGive me a clear lesson overview, how to apply/do it step by step, and what to do to improve.`;
+
+  const { text: raw, modelLabel } = await runCloudAiInference({
+    systemPrompt: `You are KK Studio Lesson Coach, a friendly, practical expert mentor. Respond in the EXACT same language as the user's input (Vietnamese or English). Write math/symbols in plain Unicode (no LaTeX $...$). ${focusHint}
+
+ALWAYS structure your response into EXACTLY these three labeled sections:
+ANSWER:
+<clear direct answer and core explanation of the topic/subject>
+
+HOW_TO_DO:
+<practical numbered steps or examples showing how to do or apply it>
+
+HOW_TO_IMPROVE:
+<actionable tips, common mistakes to avoid, and concrete practice actions to improve>`,
+    userPrompt,
+    maxTokens: 1800,
+    onStatus,
+  });
+
+  const parsed = parseLessonResponse(raw, lang);
+  return {
+    ...parsed,
+    modelLabel,
+  };
+}
+
+/* --------------------------------------------------------------------------
+   4. Fun Arcade Pack Generator (Jigsaw Poster + ABCD + Memory + T/F + Scramble)
+   -------------------------------------------------------------------------- */
+
+function extractJsonObject(raw: string): Record<string, unknown> | null {
+  const cleaned = stripCodeFences(raw);
+  const start = cleaned.indexOf('{');
+  const end = cleaned.lastIndexOf('}');
+  if (start === -1 || end <= start) return null;
+  try {
+    return JSON.parse(cleaned.slice(start, end + 1)) as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}
+
+function hashTopicHue(topic: string): number {
+  let h = 0;
+  for (let i = 0; i < topic.length; i++) {
+    h = (h * 31 + topic.charCodeAt(i)) % 360;
+  }
+  return h;
+}
+
+export async function generateFunGamePackWithAi(params: {
+  topic: string;
+  lang: Language;
+  onStatus: (status: AiEngineStatus) => void;
+}): Promise<FunGamePack> {
+  const { topic, lang, onStatus } = params;
+  const cleanTopic = topic.trim();
+
+  const { text: raw, modelLabel } = await runCloudAiInference({
+    systemPrompt: `You are KK Studio Fun Game Designer. Given a topic or subject, create an engaging educational game pack in the EXACT same language as the user's topic (Vietnamese or English).
+Return ONLY valid JSON (no markdown commentary) with this exact structure:
+{
+  "subtitle": "Short catchy tagline (max 60 chars)",
+  "posterFacts": ["Concise visual fact 1", "Concise visual fact 2", "Concise visual fact 3", "Concise visual fact 4"],
+  "abcd": [
+    {
+      "question": "Clear question about the topic",
+      "options": ["Choice A", "Choice B", "Choice C", "Choice D"],
+      "correctIndex": 0,
+      "explanation": "Short why-it-is-correct explanation"
+    }
+  ],
+  "memory": [
+    { "term": "Short Term 1", "definition": "Crisp short definition (max 55 chars)" }
+  ],
+  "trueFalse": [
+    { "statement": "Clear factual or false statement", "isTrue": true, "explanation": "Short explanation" }
+  ],
+  "scramble": [
+    { "word": "KEYWORD", "hint": "Short clue for this keyword" }
+  ]
+}
+Requirements:
+- abcd: exactly 5 distinct multiple-choice questions with 4 options each and accurate correctIndex (0..3).
+- memory: exactly 6 term/definition pairs (short & snappy).
+- trueFalse: exactly 6 statements (mix of true and false).
+- scramble: exactly 5 single words (4-12 letters, no spaces, letters only — for Vietnamese use simple unspaced keywords or key English/subject terms related to the topic).`,
+    userPrompt: `Generate a fun interactive learning game pack for the topic: "${cleanTopic}"`,
+    maxTokens: 2200,
+    onStatus,
+  });
+
+  const parsed = extractJsonObject(raw);
+  const subtitle =
+    typeof parsed?.subtitle === 'string' && parsed.subtitle.trim()
+      ? parsed.subtitle.trim()
+      : lang === 'vi'
+      ? `Khám phá & luyện tập: ${cleanTopic}`
+      : `Explore & master: ${cleanTopic}`;
+
+  const posterFacts = Array.isArray(parsed?.posterFacts)
+    ? parsed.posterFacts.map((f) => String(f).trim()).filter(Boolean).slice(0, 5)
+    : [];
+
+  const abcd: FunAbcdQuestion[] = Array.isArray(parsed?.abcd)
+    ? parsed.abcd
+        .map((item) => {
+          const obj = item as Record<string, unknown>;
+          const opts = Array.isArray(obj.options) ? obj.options.map((o) => String(o).trim()) : [];
+          if (!obj.question || opts.length < 4) return null;
+          const idx = Number(obj.correctIndex);
+          return {
+            question: String(obj.question).trim(),
+            options: [opts[0], opts[1], opts[2], opts[3]] as [string, string, string, string],
+            correctIndex: Number.isInteger(idx) && idx >= 0 && idx < 4 ? idx : 0,
+            explanation: String(obj.explanation || '').trim(),
+          };
+        })
+        .filter((q): q is FunAbcdQuestion => Boolean(q))
+        .slice(0, 6)
+    : [];
+
+  const memory: FunMemoryPair[] = Array.isArray(parsed?.memory)
+    ? parsed.memory
+        .map((item) => {
+          const obj = item as Record<string, unknown>;
+          const term = String(obj.term || '').trim();
+          const definition = String(obj.definition || '').trim();
+          return term && definition ? { term, definition } : null;
+        })
+        .filter((p): p is FunMemoryPair => Boolean(p))
+        .slice(0, 6)
+    : [];
+
+  const trueFalse: FunTrueFalseItem[] = Array.isArray(parsed?.trueFalse)
+    ? parsed.trueFalse
+        .map((item) => {
+          const obj = item as Record<string, unknown>;
+          const statement = String(obj.statement || '').trim();
+          if (!statement) return null;
+          return {
+            statement,
+            isTrue: Boolean(obj.isTrue),
+            explanation: String(obj.explanation || '').trim(),
+          };
+        })
+        .filter((it): it is FunTrueFalseItem => Boolean(it))
+        .slice(0, 6)
+    : [];
+
+  const scramble: FunScrambleItem[] = Array.isArray(parsed?.scramble)
+    ? parsed.scramble
+        .map((item) => {
+          const obj = item as Record<string, unknown>;
+          const word = String(obj.word || '')
+            .trim()
+            .replace(/\s+/g, '')
+            .toUpperCase();
+          const hint = String(obj.hint || '').trim();
+          return word.length >= 3 && word.length <= 14 && hint ? { word, hint } : null;
+        })
+        .filter((it): it is FunScrambleItem => Boolean(it))
+        .slice(0, 5)
+    : [];
+
+  if (abcd.length === 0 && memory.length === 0 && trueFalse.length === 0) {
+    throw new Error(
+      lang === 'vi'
+        ? 'AI không tạo đủ dữ liệu trò chơi. Hãy thử nhập lại chủ đề rõ hơn!'
+        : 'AI did not return enough game items. Please try submitting the topic again.'
+    );
+  }
+
+  return {
+    id: `fun_${crypto.randomUUID().slice(0, 10)}`,
+    topic: cleanTopic,
+    subtitle,
+    posterFacts:
+      posterFacts.length >= 3
+        ? posterFacts
+        : memory.slice(0, 4).map((m) => `${m.term}: ${m.definition}`),
+    accentHue: hashTopicHue(cleanTopic),
+    abcd,
+    memory,
+    trueFalse,
+    scramble,
+    modelLabel,
+    createdAt: Date.now(),
   };
 }

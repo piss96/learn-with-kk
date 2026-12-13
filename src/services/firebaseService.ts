@@ -229,6 +229,8 @@ export async function loadUserProjects(uid: string): Promise<StudioProject[]> {
         return {
           ...rp,
           documents: rp.documents || [],
+          lessons: rp.lessons || [],
+          funPacks: rp.funPacks || [],
           homework: (rp.homework || []).map((rh) => {
             const lh = lp?.homework?.find((h) => h.id === rh.id);
             if (!rh.imageDataUrl && lh?.imageDataUrl) {
@@ -246,7 +248,15 @@ export async function loadUserProjects(uid: string): Promise<StudioProject[]> {
     // offline fallback
   }
 
-  return localList.sort((a, b) => b.updatedAt - a.updatedAt);
+  return localList
+    .map((lp) => ({
+      ...lp,
+      documents: lp.documents || [],
+      homework: lp.homework || [],
+      lessons: lp.lessons || [],
+      funPacks: lp.funPacks || [],
+    }))
+    .sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
 export async function saveUserProject(uid: string, project: StudioProject): Promise<void> {
@@ -359,7 +369,7 @@ export async function consumeDailyQuota(
 export async function logCollectedAiUsage(
   uid: string,
   payload: {
-    task: 'office_generate' | 'office_edit' | 'homework_solve';
+    task: 'office_generate' | 'office_edit' | 'homework_solve' | 'lesson_ask' | 'fun_generate';
     format?: string;
     promptPreview: string;
     hasImage?: boolean;

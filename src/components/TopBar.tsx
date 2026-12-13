@@ -1,5 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookOpenCheck, FileSpreadsheet, Home, LogOut, Moon, PanelLeft, Settings, Sun, User } from 'lucide-react';
+import {
+  BookOpen,
+  BookOpenCheck,
+  FileSpreadsheet,
+  Gamepad2,
+  Home,
+  LogOut,
+  Moon,
+  PanelLeft,
+  Settings,
+  Sun,
+  User,
+} from 'lucide-react';
 import { t } from '../i18n/strings';
 import type { ActiveSection, Language, ThemeMode, UserProfile } from '../types/app';
 
@@ -80,7 +92,7 @@ export function TopBar({
         </button>
       </div>
 
-      {/* Centered 3-section pill: Home, Office, Homework */}
+      {/* Centered 5-section pill in exact order: Home, Lesson, Fun, Homework, Office */}
       <nav className="topbar-nav" aria-label="Main navigation">
         <button
           id="nav-home-btn"
@@ -92,13 +104,22 @@ export function TopBar({
           <span>{copy.navHome}</span>
         </button>
         <button
-          id="nav-office-btn"
+          id="nav-lesson-btn"
           type="button"
-          className={`nav-pill-btn ${activeSection === 'office' ? 'active' : ''}`}
-          onClick={() => onSelectSection('office')}
+          className={`nav-pill-btn ${activeSection === 'lesson' ? 'active' : ''}`}
+          onClick={() => onSelectSection('lesson')}
         >
-          <FileSpreadsheet size={15} />
-          <span>{copy.navOffice}</span>
+          <BookOpen size={15} />
+          <span>{copy.navLesson}</span>
+        </button>
+        <button
+          id="nav-fun-btn"
+          type="button"
+          className={`nav-pill-btn ${activeSection === 'fun' ? 'active' : ''}`}
+          onClick={() => onSelectSection('fun')}
+        >
+          <Gamepad2 size={15} />
+          <span>{copy.navFun}</span>
         </button>
         <button
           id="nav-homework-btn"
@@ -108,6 +129,15 @@ export function TopBar({
         >
           <BookOpenCheck size={15} />
           <span>{copy.navHomework}</span>
+        </button>
+        <button
+          id="nav-office-btn"
+          type="button"
+          className={`nav-pill-btn ${activeSection === 'office' ? 'active' : ''}`}
+          onClick={() => onSelectSection('office')}
+        >
+          <FileSpreadsheet size={15} />
+          <span>{copy.navOffice}</span>
         </button>
       </nav>
 

@@ -1,4 +1,4 @@
-import { FileText, HelpCircle, Plus, X } from 'lucide-react';
+import { BookOpen, FileText, Gamepad2, HelpCircle, Plus, X } from 'lucide-react';
 import { t } from '../i18n/strings';
 import {
   DAILY_EDIT_LIMIT,
@@ -93,11 +93,17 @@ export function HistorySidebar({
                   >
                     <span className="history-item-title">{project.title}</span>
                     <span className="history-item-meta">
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                        <FileText size={11} /> {project.documents.length}
+                      <span title={copy.navLesson} style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                        <BookOpen size={11} /> {project.lessons?.length || 0}
                       </span>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                        <HelpCircle size={11} /> {project.homework.length}
+                      <span title={copy.navFun} style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                        <Gamepad2 size={11} /> {project.funPacks?.length || 0}
+                      </span>
+                      <span title={copy.navHomework} style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                        <HelpCircle size={11} /> {project.homework?.length || 0}
+                      </span>
+                      <span title={copy.navOffice} style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                        <FileText size={11} /> {project.documents?.length || 0}
                       </span>
                     </span>
                   </button>

@@ -1,6 +1,6 @@
 export type ThemeMode = 'dark' | 'light';
 export type Language = 'en' | 'vi';
-export type ActiveSection = 'home' | 'office' | 'homework';
+export type ActiveSection = 'home' | 'lesson' | 'fun' | 'homework' | 'office';
 export type OfficeFormat = 'pptx' | 'docx' | 'xlsx';
 
 export const DAILY_GENERATION_LIMIT = 15;
@@ -63,6 +63,59 @@ export interface HomeworkEntry {
   createdAt: number;
 }
 
+export type LessonFocus = 'complete' | 'explain' | 'how_to' | 'improve';
+
+export interface LessonEntry {
+  id: string;
+  topic: string;
+  question: string;
+  focus: LessonFocus;
+  answer: string;
+  howToDo: string;
+  howToImprove: string;
+  modelLabel: string;
+  createdAt: number;
+}
+
+export type FunGameKind = 'jigsaw' | 'abcd' | 'memory' | 'true_false' | 'scramble';
+
+export interface FunAbcdQuestion {
+  question: string;
+  options: [string, string, string, string];
+  correctIndex: number;
+  explanation: string;
+}
+
+export interface FunMemoryPair {
+  term: string;
+  definition: string;
+}
+
+export interface FunTrueFalseItem {
+  statement: string;
+  isTrue: boolean;
+  explanation: string;
+}
+
+export interface FunScrambleItem {
+  word: string;
+  hint: string;
+}
+
+export interface FunGamePack {
+  id: string;
+  topic: string;
+  subtitle: string;
+  posterFacts: string[];
+  accentHue: number;
+  abcd: FunAbcdQuestion[];
+  memory: FunMemoryPair[];
+  trueFalse: FunTrueFalseItem[];
+  scramble: FunScrambleItem[];
+  modelLabel: string;
+  createdAt: number;
+}
+
 export interface StudioProject {
   id: string;
   title: string;
@@ -71,6 +124,8 @@ export interface StudioProject {
   activeDocId?: string;
   documents: OfficeDocument[];
   homework: HomeworkEntry[];
+  lessons: LessonEntry[];
+  funPacks: FunGamePack[];
 }
 
 export type AiEnginePhase = 'checking' | 'ready' | 'running' | 'error';

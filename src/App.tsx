@@ -1,16 +1,20 @@
 import { useEffect, useState } from 'react';
 import { AuthModal } from './components/AuthModal';
 import { CreditsFooter } from './components/CreditsFooter';
+import { FunSection } from './components/FunSection';
 import { HistorySidebar } from './components/HistorySidebar';
 import { HomeSection } from './components/HomeSection';
 import { HomeworkSection } from './components/HomeworkSection';
+import { LessonSection } from './components/LessonSection';
 import { OfficeSection } from './components/OfficeSection';
 import { ParticleBackground } from './components/ParticleBackground';
 import { SettingsModal } from './components/SettingsModal';
 import { TopBar } from './components/TopBar';
 import { t } from './i18n/strings';
 import {
+  askLessonCoachWithAi,
   editOfficeDocWithAi,
+  generateFunGamePackWithAi,
   generateOfficeDocWithAi,
   getInitialAiStatus,
   probeCloudAiStatus,
@@ -34,8 +38,11 @@ import {
   type ActiveSection,
   type AiEngineStatus,
   type DailyQuota,
+  type FunGamePack,
   type HomeworkEntry,
   type Language,
+  type LessonEntry,
+  type LessonFocus,
   type OfficeDocument,
   type OfficeFormat,
   type StudioProject,
@@ -55,6 +62,8 @@ function createFreshProject(index: number, lang: Language): StudioProject {
     updatedAt: now,
     documents: [],
     homework: [],
+    lessons: [],
+    funPacks: [],
   };
 }
 
@@ -82,6 +91,7 @@ export function App() {
   const [aiStatus, setAiStatus] = useState<AiEngineStatus>(() => getInitialAiStatus());
   const [authOpen, setAuthOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [pendingFunTopic, setPendingFunTopic] = useState<string>('');
 
   const activeUid = user?.uid || 'guest_local';
   const copy = t(lang);
@@ -149,6 +159,13 @@ export function App() {
   const activeProject =
     projects.find((p) => p.id === activeProjectId) || projects[0] || createFreshProject(1, lang);
 
+  const isProjectEmptyDefault = (p: StudioProject) =>
+    (p.documents?.length || 0) === 0 &&
+    (p.homework?.length || 0) === 0 &&
+    (p.lessons?.length || 0) === 0 &&
+    (p.funPacks?.length || 0) === 0 &&
+    p.title.startsWith(copy.projectDefaultName);
+
   const persistProject = (updated: StudioProject) => {
     setProjects((prev) => {
       const exists = prev.some((p) => p.id === updated.id);
@@ -164,7 +181,7 @@ export function App() {
     setActiveProjectId(fresh.id);
     void saveUserProject(activeUid, fresh);
     if (activeSection === 'home') {
-      setActiveSection('office');
+      setActiveSection('lesson');
     }
   };
 
@@ -188,7 +205,7 @@ export function App() {
   const handleSelectProject = (projectId: string) => {
     setActiveProjectId(projectId);
     if (activeSection === 'home') {
-      setActiveSection('office');
+      setActiveSection('lesson');
     }
   };
 
@@ -196,17 +213,13 @@ export function App() {
     void probeCloudAiStatus(setAiStatus);
   };
 
+  /* -------------------- Office Handlers -------------------- */
   const handleAddDocument = (doc: OfficeDocument) => {
-    const shouldRenameProject =
-      activeProject.documents.length === 0 &&
-      activeProject.homework.length === 0 &&
-      activeProject.title.startsWith(copy.projectDefaultName);
-
     const updated: StudioProject = {
       ...activeProject,
-      title: shouldRenameProject ? doc.title.slice(0, 44) : activeProject.title,
+      title: isProjectEmptyDefault(activeProject) ? doc.title.slice(0, 44) : activeProject.title,
       activeDocId: doc.id,
-      documents: [doc, ...activeProject.documents],
+      documents: [doc, ...(activeProject.documents || [])],
       updatedAt: Date.now(),
     };
     persistProject(updated);
@@ -215,14 +228,14 @@ export function App() {
   const handleUpdateDocument = (doc: OfficeDocument) => {
     const updated: StudioProject = {
       ...activeProject,
-      documents: activeProject.documents.map((d) => (d.id === doc.id ? doc : d)),
+      documents: (activeProject.documents || []).map((d) => (d.id === doc.id ? doc : d)),
       updatedAt: Date.now(),
     };
     persistProject(updated);
   };
 
   const handleRemoveDocument = (docId: string) => {
-    const remaining = activeProject.documents.filter((d) => d.id !== docId);
+    const remaining = (activeProject.documents || []).filter((d) => d.id !== docId);
     const updated: StudioProject = {
       ...activeProject,
       documents: remaining,
@@ -286,6 +299,7 @@ export function App() {
     handleUpdateDocument(edited);
   };
 
+  /* -------------------- Homework Handlers -------------------- */
   const handleSolveHomework = async (
     question: string,
     imageDataUrl?: string,
@@ -316,15 +330,12 @@ export function App() {
       createdAt: Date.now(),
     };
 
-    const shouldRename =
-      activeProject.documents.length === 0 &&
-      activeProject.homework.length === 0 &&
-      activeProject.title.startsWith(copy.projectDefaultName);
-
     const updated: StudioProject = {
       ...activeProject,
-      title: shouldRename ? (question || imageName || 'Homework').slice(0, 44) : activeProject.title,
-      homework: [entry, ...activeProject.homework],
+      title: isProjectEmptyDefault(activeProject)
+        ? (question || imageName || 'Homework').slice(0, 44)
+        : activeProject.title,
+      homework: [entry, ...(activeProject.homework || [])],
       updatedAt: Date.now(),
     };
     persistProject(updated);
@@ -334,10 +345,99 @@ export function App() {
   const handleDeleteHomeworkEntry = (entryId: string) => {
     const updated: StudioProject = {
       ...activeProject,
-      homework: activeProject.homework.filter((h) => h.id !== entryId),
+      homework: (activeProject.homework || []).filter((h) => h.id !== entryId),
       updatedAt: Date.now(),
     };
     persistProject(updated);
+  };
+
+  /* -------------------- Lesson Handlers -------------------- */
+  const handleAskLesson = async (
+    topic: string,
+    question: string,
+    focus: LessonFocus
+  ): Promise<LessonEntry> => {
+    void logCollectedAiUsage(activeUid, {
+      task: 'lesson_ask',
+      promptPreview: `${topic}: ${question}`.slice(0, 300),
+      lang,
+    });
+
+    const result = await askLessonCoachWithAi({
+      topic,
+      question,
+      focus,
+      lang,
+      onStatus: setAiStatus,
+    });
+
+    const entry: LessonEntry = {
+      id: `les_${crypto.randomUUID().slice(0, 10)}`,
+      topic,
+      question,
+      focus,
+      answer: result.answer,
+      howToDo: result.howToDo,
+      howToImprove: result.howToImprove,
+      modelLabel: result.modelLabel,
+      createdAt: Date.now(),
+    };
+
+    const updated: StudioProject = {
+      ...activeProject,
+      title: isProjectEmptyDefault(activeProject) ? topic.slice(0, 44) : activeProject.title,
+      lessons: [entry, ...(activeProject.lessons || [])],
+      updatedAt: Date.now(),
+    };
+    persistProject(updated);
+    return entry;
+  };
+
+  const handleDeleteLesson = (lessonId: string) => {
+    const updated: StudioProject = {
+      ...activeProject,
+      lessons: (activeProject.lessons || []).filter((l) => l.id !== lessonId),
+      updatedAt: Date.now(),
+    };
+    persistProject(updated);
+  };
+
+  /* -------------------- Fun Handlers -------------------- */
+  const handleGenerateFunPack = async (topic: string): Promise<FunGamePack> => {
+    void logCollectedAiUsage(activeUid, {
+      task: 'fun_generate',
+      promptPreview: topic,
+      lang,
+    });
+
+    const pack = await generateFunGamePackWithAi({
+      topic,
+      lang,
+      onStatus: setAiStatus,
+    });
+
+    const updated: StudioProject = {
+      ...activeProject,
+      title: isProjectEmptyDefault(activeProject) ? topic.slice(0, 44) : activeProject.title,
+      funPacks: [pack, ...(activeProject.funPacks || [])],
+      updatedAt: Date.now(),
+    };
+    persistProject(updated);
+    return pack;
+  };
+
+  const handleDeleteFunPack = (packId: string) => {
+    const updated: StudioProject = {
+      ...activeProject,
+      funPacks: (activeProject.funPacks || []).filter((f) => f.id !== packId),
+      updatedAt: Date.now(),
+    };
+    persistProject(updated);
+  };
+
+  const handlePracticeTopicInFun = (topic: string) => {
+    setPendingFunTopic(topic);
+    setActiveSection('fun');
   };
 
   const handleLogOut = () => {
@@ -394,6 +494,42 @@ export function App() {
                 />
               )}
 
+              {activeSection === 'lesson' && (
+                <LessonSection
+                  project={activeProject}
+                  lang={lang}
+                  aiStatus={aiStatus}
+                  onRecheckAi={handleRecheckAi}
+                  onAskLesson={handleAskLesson}
+                  onDeleteLesson={handleDeleteLesson}
+                  onPracticeTopicInFun={handlePracticeTopicInFun}
+                />
+              )}
+
+              {activeSection === 'fun' && (
+                <FunSection
+                  project={activeProject}
+                  lang={lang}
+                  aiStatus={aiStatus}
+                  topicDraft={pendingFunTopic}
+                  onChangeTopicDraft={setPendingFunTopic}
+                  onRecheckAi={handleRecheckAi}
+                  onGenerateFunPack={handleGenerateFunPack}
+                  onDeleteFunPack={handleDeleteFunPack}
+                />
+              )}
+
+              {activeSection === 'homework' && (
+                <HomeworkSection
+                  project={activeProject}
+                  lang={lang}
+                  aiStatus={aiStatus}
+                  onRecheckAi={handleRecheckAi}
+                  onSolveHomework={handleSolveHomework}
+                  onDeleteHomeworkEntry={handleDeleteHomeworkEntry}
+                />
+              )}
+
               {activeSection === 'office' && (
                 <OfficeSection
                   project={activeProject}
@@ -409,17 +545,6 @@ export function App() {
                     persistProject({ ...activeProject, activeDocId: docId })
                   }
                   onRemoveDocument={handleRemoveDocument}
-                />
-              )}
-
-              {activeSection === 'homework' && (
-                <HomeworkSection
-                  project={activeProject}
-                  lang={lang}
-                  aiStatus={aiStatus}
-                  onRecheckAi={handleRecheckAi}
-                  onSolveHomework={handleSolveHomework}
-                  onDeleteHomeworkEntry={handleDeleteHomeworkEntry}
                 />
               )}
             </div>

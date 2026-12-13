@@ -1,4 +1,13 @@
-import { ArrowRight, BookOpenCheck, Cloud, Database, FileSpreadsheet, Heart, Sparkles } from 'lucide-react';
+import {
+  ArrowRight,
+  BookOpen,
+  BookOpenCheck,
+  Database,
+  FileSpreadsheet,
+  Gamepad2,
+  Heart,
+  Sparkles,
+} from 'lucide-react';
 import { t } from '../i18n/strings';
 import type { ActiveSection, AiEngineStatus, Language, UserProfile } from '../types/app';
 import { AiStatusBar } from './AiStatusBar';
@@ -35,14 +44,24 @@ export function HomeSection({
 
         <div className="home-cta-row">
           <button
-            id="home-cta-office-btn"
+            id="home-cta-lesson-btn"
             type="button"
             className="btn btn-primary"
-            onClick={() => onNavigate('office')}
+            onClick={() => onNavigate('lesson')}
           >
-            <FileSpreadsheet size={16} />
-            <span>{copy.heroCtaOffice}</span>
+            <BookOpen size={16} />
+            <span>{copy.heroCtaLesson}</span>
             <ArrowRight size={15} />
+          </button>
+
+          <button
+            id="home-cta-fun-btn"
+            type="button"
+            className="btn"
+            onClick={() => onNavigate('fun')}
+          >
+            <Gamepad2 size={16} />
+            <span>{copy.heroCtaFun}</span>
           </button>
 
           <button
@@ -53,6 +72,16 @@ export function HomeSection({
           >
             <BookOpenCheck size={16} />
             <span>{copy.heroCtaHomework}</span>
+          </button>
+
+          <button
+            id="home-cta-office-btn"
+            type="button"
+            className="btn"
+            onClick={() => onNavigate('office')}
+          >
+            <FileSpreadsheet size={16} />
+            <span>{copy.heroCtaOffice}</span>
           </button>
 
           {!user && (
@@ -74,13 +103,21 @@ export function HomeSection({
         <h2 id="home-features-heading" className="section-heading">
           {copy.featuresTitle}
         </h2>
-        <div className="cards-grid-3">
+        <div className="cards-grid-2">
           <article className="glass-panel feature-card">
             <div className="feature-icon-box">
-              <FileSpreadsheet size={20} />
+              <BookOpen size={20} />
             </div>
-            <h3>{copy.featureOfficeTitle}</h3>
-            <p>{copy.featureOfficeDesc}</p>
+            <h3>{copy.featureLessonTitle}</h3>
+            <p>{copy.featureLessonDesc}</p>
+          </article>
+
+          <article className="glass-panel feature-card">
+            <div className="feature-icon-box">
+              <Gamepad2 size={20} />
+            </div>
+            <h3>{copy.featureFunTitle}</h3>
+            <p>{copy.featureFunDesc}</p>
           </article>
 
           <article className="glass-panel feature-card">
@@ -93,10 +130,10 @@ export function HomeSection({
 
           <article className="glass-panel feature-card">
             <div className="feature-icon-box">
-              <Cloud size={20} />
+              <FileSpreadsheet size={20} />
             </div>
-            <h3>{copy.featureSyncTitle}</h3>
-            <p>{copy.featureSyncDesc}</p>
+            <h3>{copy.featureOfficeTitle}</h3>
+            <p>{copy.featureOfficeDesc}</p>
           </article>
         </div>
       </section>
