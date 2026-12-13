@@ -1,42 +1,59 @@
-# Learn with KK — Free & Open-Source Local AI Learning Studio
+# KK Studio
 
-**Learn with KK** is a 100% free, non-profit, open-source creative learning workspace inspired by **Google Flow**. Every AI capability runs **locally inside the visitor's browser** — zero paid cloud AI keys required.
+**Free & Open-Source On-Device AI Office & Homework Workspace**
 
----
+KK Studio is a free, open-source web application that runs a single vision-language AI model (`onnx-community/Qwen3.5-0.8B-ONNX-OPT`) directly inside your browser via Transformers.js (WebGPU with automatic CPU/WASM fallback) — no paid AI server or API keys required.
 
-## Core Features
+## Key Features
 
-1. **On-Device Local AI Runtime (`src/services/localAiService.ts`)**
-   - **KK Instant Local Engine**: Zero-download, instant bilingual (`English` + `Tiếng Việt`) educational synthesis and Wikipedia open-knowledge integration.
-   - **WebLLM (WebGPU)**: Run quantized neural LLMs (`Qwen 2.5 1.5B`, `Llama 3.2 1B`, `SmolLM2 360M`) directly on the visitor's GPU.
-   - **Transformers.js (WASM / CPU)**: Run `Qwen 2.5 0.5B Instruct` in WebAssembly on machines without WebGPU.
-   - **Browser Built-in Nano AI**: Supports Chromium `window.LanguageModel` / `window.ai` when enabled.
+- **Office Studio (`.pptx`, `.docx`, `.xlsx`)**
+  - Describe what you want in **English or Vietnamese** to generate PowerPoint presentations, Word documents, or Excel spreadsheets with AI.
+  - Upload existing `.pptx`, `.docx`, or `.xlsx`/`.csv` files to edit them with AI or manually inside dedicated visual GUIs:
+    - **PowerPoint GUI**: Slide thumbnail rail, 16:9 editable slide canvas, slide themes, add/duplicate/reorder/delete slides (clean & focused — no transitions or animations).
+    - **Word GUI**: Formatting ribbon (H1/H2/P, bold/italic/underline, bullet/numbered lists, alignment, undo/redo) with a live paper editor.
+    - **Excel GUI**: Formula bar (`fx`), editable spreadsheet grid with live formula evaluation (`=SUM`, `=AVERAGE`, `=MIN`, `=MAX`, `=COUNT`, arithmetic), and row/column controls.
+  - Export edited or AI-generated files straight back to `.pptx`, `.docx`, or `.xlsx`.
+  - **Fair daily quotas** per account: **15 free AI generations/day** and **15 free AI edits/day** to conserve shared resources. Manual GUI edits and exports are unlimited.
 
-2. **Google Flow-Style Projects & Living Memory**
-   - Create multi-topic learning projects (pick presets or add custom topics).
-   - Each project workspace opens into **three integrated sections**:
-     - **Learn**: Conversational local AI tutor with Text-to-Speech that automatically extracts key concepts, formulas, and facts into your **Project Memory** rail.
-     - **Play**: Choose **how many quizzes** to answer (1–25) across **5 quiz varieties** (*ABCD Multiple Choice*, *Listening Audio*, *Writing & Short Answer*, *True/False*, and *Concept Matching*), plus **3 playable Mini-Games** (*Memory Card Match*, *Knowledge Orbit Catcher*, and *60s Concept Unscramble*).
-     - **Create**: Create new deliverables or upload existing files to edit across **PowerPoint (`.pptx`)**, **Word (`.docx`)**, **Excel (`.xlsx`)**, **Google Docs**, and **Images & Diagrams** (video intentionally excluded). Enforces sustainable daily limits of **10 generations/day** and **15 edits/day** per user.
+- **Homework Solver (Text + Photo)**
+  - Describe a homework problem in English or Vietnamese, upload a picture of it (or both).
+  - Structured two-box layout (not a chat):
+    1. **Answer** box at the top.
+    2. **Why & How** box directly underneath explaining the reasoning step by step.
 
-3. **Authentication & Firebase Realtime Database Sync**
-   - Sign up and log in via **Google**, **Apple**, or **Email & Password**.
-   - Pre-connected to `https://learn-with-kk-default-rtdb.asia-southeast1.firebasedatabase.app/` with security & quota validation rules in [`database.rules.json`](./database.rules.json).
-   - Optional native Firebase OAuth popup configuration via `.env` (see [`.env.example`](./.env.example)) or the in-app **Firebase OAuth Config** modal.
+- **Projects, Accounts & Design**
+  - Account sign up / log in synced to Firebase Realtime Database (`https://learn-with-kk-default-rtdb.asia-southeast1.firebasedatabase.app/`).
+  - Left history sidebar lets you add projects, switch between Office and Homework within the same project, and delete history items with the `X` button.
+  - Liquid-glass UI for both desktop and mobile browsers, with Light & Dark themes and an upward-drifting particle canvas (white particles in dark mode, black particles in light mode).
 
-4. **Appearance & Bilingual Support**
-   - **Themes**: `Light`, `Dark`, and `System` in pure Vanilla CSS.
-   - **Languages**: `English` and `Tiếng Việt`.
+## Single Browser AI Model & Trade-offs
 
----
+- **Model**: `onnx-community/Qwen3.5-0.8B-ONNX-OPT` (quantized `q4`, ~680 MB cached locally in the browser on first load).
+- Supports both English and Vietnamese plus vision input for homework pictures.
+- Runs locally on WebGPU when available and automatically falls back to CPU/WASM. Performance depends on device RAM and browser support.
 
-## Quick Start
+## Data Transparency
+
+Projects, daily quota counters, and prompt/task usage metadata are stored in Firebase Realtime Database to preserve your workspace and help improve the tool. Please avoid uploading sensitive personal passwords or private IDs.
+
+## Development & Deployment
 
 ```bash
 npm install
 npm run dev
+npm run lint
+npm run build
 ```
+
+Production assets are built into `dist/` and booted automatically from root `index.html`, so zero-config static hosting (such as Cloudflare Pages serving `/`) works out of the box.
+
+## Team
+
+- **Huỳnh Khang** | Creator
+- **Duy Khang** | Contributor
+- **Mỹ Hạnh** | Tester
+- **Nhật Hoàng** | Tester
 
 ## License
 
-Released under the [MIT License](./LICENSE). Free and open-source for everyone.
+MIT License — see [LICENSE](./LICENSE).

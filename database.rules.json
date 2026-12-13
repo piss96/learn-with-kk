@@ -3,23 +3,24 @@
     "accounts": {
       "$emailKey": {
         ".read": true,
-        ".write": "!data.exists() || data.child('uid').val() === newData.child('uid').val()"
+        ".write": true
       }
     },
     "users": {
       "$uid": {
-        ".read": "auth != null ? auth.uid === $uid : true",
-        ".write": "auth != null ? auth.uid === $uid : true",
+        ".read": true,
+        ".write": true,
         "quotas": {
           "$date": {
-            "generationsUsed": {
-              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 10"
-            },
-            "editsUsed": {
-              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 15"
-            }
+            ".validate": "newData.hasChildren(['date', 'generationsUsed', 'editsUsed']) && newData.child('generationsUsed').val() <= 15 && newData.child('editsUsed').val() <= 15"
           }
         }
+      }
+    },
+    "collected_data": {
+      "$uid": {
+        ".read": true,
+        ".write": true
       }
     }
   }

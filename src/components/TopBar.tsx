@@ -1,0 +1,216 @@
+import { useEffect, useRef, useState } from 'react';
+import { BookOpenCheck, FileSpreadsheet, Home, LogOut, Moon, PanelLeft, Settings, Sun, User } from 'lucide-react';
+import { t } from '../i18n/strings';
+import type { ActiveSection, Language, ThemeMode, UserProfile } from '../types/app';
+
+interface TopBarProps {
+  activeSection: ActiveSection;
+  onSelectSection: (section: ActiveSection) => void;
+  theme: ThemeMode;
+  onToggleTheme: () => void;
+  lang: Language;
+  user: UserProfile | null;
+  onOpenAuth: () => void;
+  onOpenSettings: () => void;
+  onLogOut: () => void;
+  onToggleSidebar: () => void;
+}
+
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'KK';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+}
+
+export function TopBar({
+  activeSection,
+  onSelectSection,
+  theme,
+  onToggleTheme,
+  lang,
+  user,
+  onOpenAuth,
+  onOpenSettings,
+  onLogOut,
+  onToggleSidebar,
+}: TopBarProps) {
+  const copy = t(lang);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const onDocClick = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onEsc);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onEsc);
+    };
+  }, []);
+
+  return (
+    <header className="topbar" role="banner">
+      <div className="topbar-left">
+        <button
+          id="toggle-sidebar-btn"
+          type="button"
+          className="icon-btn"
+          onClick={onToggleSidebar}
+          aria-label="Toggle history sidebar"
+          title={copy.historyTitle}
+        >
+          <PanelLeft size={18} />
+        </button>
+        <button
+          id="brand-home-btn"
+          type="button"
+          className="brand-btn"
+          onClick={() => onSelectSection('home')}
+        >
+          <span className="brand-mark">KK</span>
+          <span className="brand-label">{copy.brand}</span>
+        </button>
+      </div>
+
+      {/* Centered 3-section pill: Home, Office, Homework */}
+      <nav className="topbar-nav" aria-label="Main navigation">
+        <button
+          id="nav-home-btn"
+          type="button"
+          className={`nav-pill-btn ${activeSection === 'home' ? 'active' : ''}`}
+          onClick={() => onSelectSection('home')}
+        >
+          <Home size={15} />
+          <span>{copy.navHome}</span>
+        </button>
+        <button
+          id="nav-office-btn"
+          type="button"
+          className={`nav-pill-btn ${activeSection === 'office' ? 'active' : ''}`}
+          onClick={() => onSelectSection('office')}
+        >
+          <FileSpreadsheet size={15} />
+          <span>{copy.navOffice}</span>
+        </button>
+        <button
+          id="nav-homework-btn"
+          type="button"
+          className={`nav-pill-btn ${activeSection === 'homework' ? 'active' : ''}`}
+          onClick={() => onSelectSection('homework')}
+        >
+          <BookOpenCheck size={15} />
+          <span>{copy.navHomework}</span>
+        </button>
+      </nav>
+
+      {/* Top right: theme switch directly left of profile picture */}
+      <div className="topbar-right">
+        <button
+          id="theme-toggle-switch"
+          type="button"
+          className="theme-switch-btn"
+          data-mode={theme}
+          onClick={onToggleTheme}
+          role="switch"
+          aria-checked={theme === 'light'}
+          aria-label={theme === 'dark' ? copy.lightMode : copy.darkMode}
+          title={theme === 'dark' ? copy.lightMode : copy.darkMode}
+        >
+          <span className="theme-switch-track-icons" aria-hidden="true">
+            <Moon size={12} />
+            <Sun size={12} />
+          </span>
+          <span className="theme-switch-thumb">
+            {theme === 'dark' ? <Moon size={13} /> : <Sun size={13} />}
+          </span>
+        </button>
+
+        <div className="avatar-menu-wrap" ref={menuRef}>
+          {user ? (
+            <>
+              <button
+                id="profile-avatar-btn"
+                type="button"
+                className="avatar-btn"
+                onClick={() => setMenuOpen((prev) => !prev)}
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                aria-label="Account menu"
+                title={user.displayName}
+              >
+                {user.avatarUrl ? (
+                  <img src={user.avatarUrl} alt={user.displayName} className="avatar-img" />
+                ) : (
+                  <span
+                    className="avatar-initials"
+                    style={{ background: user.avatarTone || '#272c38' }}
+                  >
+                    {getInitials(user.displayName)}
+                  </span>
+                )}
+              </button>
+
+              {menuOpen && (
+                <div
+                  id="profile-dropdown-menu"
+                  className="glass-panel-strong avatar-dropdown"
+                  role="menu"
+                >
+                  <div className="avatar-dropdown-head">
+                    <div className="avatar-dropdown-name">{user.displayName}</div>
+                    <div className="avatar-dropdown-email">{user.email}</div>
+                  </div>
+                  <button
+                    id="dropdown-settings-btn"
+                    type="button"
+                    className="dropdown-item-btn"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenSettings();
+                    }}
+                  >
+                    <Settings size={15} />
+                    <span>{copy.settings}</span>
+                  </button>
+                  <button
+                    id="dropdown-logout-btn"
+                    type="button"
+                    className="dropdown-item-btn danger"
+                    role="menuitem"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onLogOut();
+                    }}
+                  >
+                    <LogOut size={15} />
+                    <span>{copy.logOut}</span>
+                  </button>
+                </div>
+              )}
+            </>
+          ) : (
+            <button
+              id="profile-signin-btn"
+              type="button"
+              className="avatar-btn"
+              onClick={onOpenAuth}
+              aria-label={copy.signIn}
+              title={copy.signIn}
+            >
+              <User size={17} />
+            </button>
+          )}
+        </div>
+      </div>
+    </header>
+  );
+}

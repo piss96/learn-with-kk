@@ -1,240 +1,441 @@
-import React, { useEffect, useState } from 'react';
-import { AuthStudioPage } from './components/AuthStudioPage';
-import { CreateWorkspace } from './components/CreateWorkspace';
-import { FirebaseConfigModal } from './components/FirebaseConfigModal';
-import { LearnWorkspace } from './components/LearnWorkspace';
-import { PlayWorkspace } from './components/PlayWorkspace';
-import { ProjectsHubPage } from './components/ProjectsHubPage';
-import { TopNavBar } from './components/TopNavBar';
+import { useEffect, useState } from 'react';
+import { AuthModal } from './components/AuthModal';
+import { CreditsFooter } from './components/CreditsFooter';
+import { HistorySidebar } from './components/HistorySidebar';
+import { HomeSection } from './components/HomeSection';
+import { HomeworkSection } from './components/HomeworkSection';
+import { OfficeSection } from './components/OfficeSection';
+import { ParticleBackground } from './components/ParticleBackground';
+import { SettingsModal } from './components/SettingsModal';
+import { TopBar } from './components/TopBar';
+import { t } from './i18n/strings';
 import {
+  editOfficeDocWithAi,
+  ensureSingleModelLoaded,
+  generateOfficeDocWithAi,
+  getInitialAiStatus,
+  solveHomeworkWithAi,
+} from './services/aiModelService';
+import {
+  consumeDailyQuota,
   deleteUserProject,
   getDailyQuota,
   getSavedSessionUser,
   getTodayKey,
   loadUserProjects,
+  logCollectedAiUsage,
   saveUserProject,
-  signOutUser,
+  signOutAccount,
+  updateUserProfile,
 } from './services/firebaseService';
-import { initializeLocalEngine } from './services/localAiService';
 import type {
+  ActiveSection,
+  AiEngineStatus,
   DailyQuota,
+  HomeworkEntry,
   Language,
-  LearningLevel,
-  LearningProject,
-  LocalAIEngineId,
-  ProjectSection,
-  ThemePreference,
+  OfficeDocument,
+  OfficeFormat,
+  StudioProject,
+  ThemeMode,
   UserProfile,
 } from './types/app';
 
-export const App: React.FC = () => {
-  const [lang, setLang] = useState<Language>(() => {
-    const saved = localStorage.getItem('lwkk_lang');
-    return saved === 'vi' || saved === 'en' ? saved : 'en';
-  });
+const THEME_STORAGE_KEY = 'kkstudio_theme';
+const LANG_STORAGE_KEY = 'kkstudio_lang';
 
-  const [themePref, setThemePref] = useState<ThemePreference>(() => {
-    const saved = localStorage.getItem('lwkk_theme_pref');
-    return saved === 'light' || saved === 'dark' || saved === 'system' ? saved : 'dark';
+function createFreshProject(index: number, lang: Language): StudioProject {
+  const now = Date.now();
+  return {
+    id: `proj_${crypto.randomUUID().slice(0, 10)}`,
+    title: `${t(lang).projectDefaultName} ${index}`,
+    createdAt: now,
+    updatedAt: now,
+    documents: [],
+    homework: [],
+  };
+}
+
+export function App() {
+  const [theme, setTheme] = useState<ThemeMode>(() => {
+    const saved = localStorage.getItem(THEME_STORAGE_KEY);
+    return saved === 'light' ? 'light' : 'dark';
   });
+  const [lang, setLang] = useState<Language>(() => {
+    const saved = localStorage.getItem(LANG_STORAGE_KEY);
+    return saved === 'vi' ? 'vi' : 'en';
+  });
+  const [activeSection, setActiveSection] = useState<ActiveSection>('home');
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => window.innerWidth > 960);
 
   const [user, setUser] = useState<UserProfile | null>(() => getSavedSessionUser());
-  const [projects, setProjects] = useState<LearningProject[]>([]);
+  const [projects, setProjects] = useState<StudioProject[]>([]);
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null);
-  const [activeSection, setActiveSection] = useState<ProjectSection>('learn');
-
   const [quota, setQuota] = useState<DailyQuota>({
     date: getTodayKey(),
     generationsUsed: 0,
     editsUsed: 0,
   });
 
-  const [activeEngineId, setActiveEngineId] = useState<LocalAIEngineId>('instant-local');
-  const [engineStatus, setEngineStatus] = useState<{ loading: boolean; text: string; pct: number }>({
-    loading: false,
-    text: 'Instant Local Engine active',
-    pct: 100,
-  });
+  const [aiStatus, setAiStatus] = useState<AiEngineStatus>(() => getInitialAiStatus());
+  const [authOpen, setAuthOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
-  const [fbModalOpen, setFbModalOpen] = useState(false);
+  const activeUid = user?.uid || 'guest_local';
+  const copy = t(lang);
 
-  // Sync Language to document & storage
   useEffect(() => {
-    localStorage.setItem('lwkk_lang', lang);
-    document.documentElement.lang = lang;
+    document.documentElement.setAttribute('data-theme', theme);
+    localStorage.setItem(THEME_STORAGE_KEY, theme);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      metaTheme.setAttribute('content', theme === 'dark' ? '#07080b' : '#f4f6f9');
+    }
+  }, [theme]);
+
+  useEffect(() => {
+    localStorage.setItem(LANG_STORAGE_KEY, lang);
   }, [lang]);
 
-  // Sync Light / Dark / System Theme
   useEffect(() => {
-    localStorage.setItem('lwkk_theme_pref', themePref);
-    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [activeSection]);
 
-    const applyTheme = () => {
-      const resolved = themePref === 'system' ? (media.matches ? 'dark' : 'light') : themePref;
-      document.documentElement.setAttribute('data-theme', resolved);
-    };
-
-    applyTheme();
-    media.addEventListener('change', applyTheme);
-    return () => media.removeEventListener('change', applyTheme);
-  }, [themePref]);
-
-  // Load user projects & daily quota from Firebase RTDB when authenticated
   useEffect(() => {
-    if (!user) return;
-
-    let cancelled = false;
-    (async () => {
-      const [loadedProjects, loadedQuota] = await Promise.all([
-        loadUserProjects(user.uid),
-        getDailyQuota(user.uid),
-      ]);
-      if (!cancelled) {
-        setProjects(loadedProjects);
-        setQuota(loadedQuota);
+    const onResize = () => {
+      if (window.innerWidth <= 960) {
+        setSidebarOpen(false);
       }
-    })();
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    const hydrate = async () => {
+      const [loadedProjects, loadedQuota] = await Promise.all([
+        loadUserProjects(activeUid),
+        getDailyQuota(activeUid),
+      ]);
+      if (cancelled) return;
+      if (loadedProjects.length > 0) {
+        setProjects(loadedProjects);
+        setActiveProjectId((prev) =>
+          prev && loadedProjects.some((p) => p.id === prev) ? prev : loadedProjects[0].id
+        );
+      } else {
+        const starter = createFreshProject(1, lang);
+        setProjects([starter]);
+        setActiveProjectId(starter.id);
+        await saveUserProject(activeUid, starter);
+      }
+      setQuota(loadedQuota);
+    };
+    void hydrate();
     return () => {
       cancelled = true;
     };
-  }, [user]);
+    // Intentionally re-hydrate only when active account changes
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeUid]);
 
-  const handleSelectEngine = async (id: LocalAIEngineId) => {
-    setEngineStatus({ loading: true, text: 'Initializing on-device AI...', pct: 5 });
-    try {
-      const readyId = await initializeLocalEngine(id, (text, pct) => {
-        setEngineStatus({ loading: pct < 100, text, pct });
-      });
-      setActiveEngineId(readyId);
-      setEngineStatus({ loading: false, text: 'Ready', pct: 100 });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Failed to load model';
-      window.alert(msg);
-      setActiveEngineId('instant-local');
-      setEngineStatus({ loading: false, text: 'Fallback to Instant Local', pct: 100 });
+  const activeProject =
+    projects.find((p) => p.id === activeProjectId) || projects[0] || createFreshProject(1, lang);
+
+  const persistProject = (updated: StudioProject) => {
+    setProjects((prev) => {
+      const exists = prev.some((p) => p.id === updated.id);
+      const next = exists ? prev.map((p) => (p.id === updated.id ? updated : p)) : [updated, ...prev];
+      return next.sort((a, b) => b.updatedAt - a.updatedAt);
+    });
+    void saveUserProject(activeUid, updated);
+  };
+
+  const handleCreateProject = () => {
+    const fresh = createFreshProject(projects.length + 1, lang);
+    setProjects((prev) => [fresh, ...prev]);
+    setActiveProjectId(fresh.id);
+    void saveUserProject(activeUid, fresh);
+    if (activeSection === 'home') {
+      setActiveSection('office');
     }
   };
 
-  const handleCreateProject = async (params: {
-    title: string;
-    description: string;
-    topics: string[];
-    level: LearningLevel;
-    accentHue: number;
-  }) => {
-    if (!user) return;
-    const now = Date.now();
-    const newProj: LearningProject = {
-      id: `proj_${crypto.randomUUID().slice(0, 10)}`,
-      ownerUid: user.uid,
-      title: params.title,
-      description: params.description,
-      topics: params.topics,
-      level: params.level,
-      accentHue: params.accentHue,
-      messages: [],
-      memory: [],
-      quizHistory: [],
-      artifacts: [],
-      createdAt: now,
-      updatedAt: now,
+  const handleDeleteProject = (projectId: string) => {
+    void deleteUserProject(activeUid, projectId);
+    setProjects((prev) => {
+      const remaining = prev.filter((p) => p.id !== projectId);
+      if (remaining.length === 0) {
+        const fresh = createFreshProject(1, lang);
+        setActiveProjectId(fresh.id);
+        void saveUserProject(activeUid, fresh);
+        return [fresh];
+      }
+      if (activeProjectId === projectId) {
+        setActiveProjectId(remaining[0].id);
+      }
+      return remaining;
+    });
+  };
+
+  const handleSelectProject = (projectId: string) => {
+    setActiveProjectId(projectId);
+    if (activeSection === 'home') {
+      setActiveSection('office');
+    }
+  };
+
+  const handlePreloadModel = () => {
+    void ensureSingleModelLoaded(setAiStatus).catch(() => null);
+  };
+
+  const handleAddDocument = (doc: OfficeDocument) => {
+    const shouldRenameProject =
+      activeProject.documents.length === 0 &&
+      activeProject.homework.length === 0 &&
+      activeProject.title.startsWith(copy.projectDefaultName);
+
+    const updated: StudioProject = {
+      ...activeProject,
+      title: shouldRenameProject ? doc.title.slice(0, 44) : activeProject.title,
+      activeDocId: doc.id,
+      documents: [doc, ...activeProject.documents],
+      updatedAt: Date.now(),
+    };
+    persistProject(updated);
+  };
+
+  const handleUpdateDocument = (doc: OfficeDocument) => {
+    const updated: StudioProject = {
+      ...activeProject,
+      documents: activeProject.documents.map((d) => (d.id === doc.id ? doc : d)),
+      updatedAt: Date.now(),
+    };
+    persistProject(updated);
+  };
+
+  const handleRemoveDocument = (docId: string) => {
+    const remaining = activeProject.documents.filter((d) => d.id !== docId);
+    const updated: StudioProject = {
+      ...activeProject,
+      documents: remaining,
+      activeDocId: remaining[0]?.id,
+      updatedAt: Date.now(),
+    };
+    persistProject(updated);
+  };
+
+  const handleGenerateOffice = async (format: OfficeFormat, prompt: string) => {
+    const check = await consumeDailyQuota(activeUid, 'generation');
+    setQuota(check.quota);
+    if (!check.allowed) {
+      throw new Error(copy.quotaExceededGen);
+    }
+
+    void logCollectedAiUsage(activeUid, {
+      task: 'office_generate',
+      format,
+      promptPreview: prompt,
+      lang,
+    });
+
+    const generated = await generateOfficeDocWithAi({
+      format,
+      prompt,
+      lang,
+      onStatus: setAiStatus,
+    });
+    handleAddDocument(generated);
+  };
+
+  const handleEditOffice = async (doc: OfficeDocument, instruction: string) => {
+    const check = await consumeDailyQuota(activeUid, 'edit');
+    setQuota(check.quota);
+    if (!check.allowed) {
+      throw new Error(copy.quotaExceededEdit);
+    }
+
+    void logCollectedAiUsage(activeUid, {
+      task: 'office_edit',
+      format: doc.format,
+      promptPreview: instruction,
+      lang,
+    });
+
+    const edited = await editOfficeDocWithAi({
+      doc,
+      instruction,
+      lang,
+      onStatus: setAiStatus,
+    });
+    handleUpdateDocument(edited);
+  };
+
+  const handleSolveHomework = async (
+    question: string,
+    imageDataUrl?: string,
+    imageName?: string
+  ): Promise<HomeworkEntry> => {
+    void logCollectedAiUsage(activeUid, {
+      task: 'homework_solve',
+      promptPreview: question || `[Image: ${imageName || 'photo'}]`,
+      hasImage: Boolean(imageDataUrl),
+      lang,
+    });
+
+    const result = await solveHomeworkWithAi({
+      question,
+      imageDataUrl,
+      lang,
+      onStatus: setAiStatus,
+    });
+
+    const entry: HomeworkEntry = {
+      id: `hw_${crypto.randomUUID().slice(0, 10)}`,
+      question,
+      imageDataUrl,
+      imageName,
+      answer: result.answer,
+      whyAndHow: result.whyAndHow,
+      modelLabel: result.modelLabel,
+      createdAt: Date.now(),
     };
 
-    setProjects((prev) => [newProj, ...prev]);
-    setActiveProjectId(newProj.id);
-    setActiveSection('learn');
-    await saveUserProject(user.uid, newProj);
+    const shouldRename =
+      activeProject.documents.length === 0 &&
+      activeProject.homework.length === 0 &&
+      activeProject.title.startsWith(copy.projectDefaultName);
+
+    const updated: StudioProject = {
+      ...activeProject,
+      title: shouldRename ? (question || imageName || 'Homework').slice(0, 44) : activeProject.title,
+      homework: [entry, ...activeProject.homework],
+      updatedAt: Date.now(),
+    };
+    persistProject(updated);
+    return entry;
   };
 
-  const handleUpdateProject = async (updated: LearningProject) => {
-    if (!user) return;
-    setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-    await saveUserProject(user.uid, updated);
+  const handleDeleteHomeworkEntry = (entryId: string) => {
+    const updated: StudioProject = {
+      ...activeProject,
+      homework: activeProject.homework.filter((h) => h.id !== entryId),
+      updatedAt: Date.now(),
+    };
+    persistProject(updated);
   };
 
-  const handleDeleteProject = async (projectId: string) => {
-    if (!user) return;
-    setProjects((prev) => prev.filter((p) => p.id !== projectId));
-    if (activeProjectId === projectId) setActiveProjectId(null);
-    await deleteUserProject(user.uid, projectId);
-  };
-
-  const handleSignOut = async () => {
-    await signOutUser();
+  const handleLogOut = () => {
+    signOutAccount();
     setUser(null);
-    setProjects([]);
-    setActiveProjectId(null);
   };
 
-  const activeProject = projects.find((p) => p.id === activeProjectId) || null;
+  const handleSaveProfile = async (updatedProfile: UserProfile) => {
+    const saved = await updateUserProfile(updatedProfile);
+    setUser(saved);
+  };
 
   return (
-    <div className="app-shell">
-      <TopNavBar
-        lang={lang}
-        onChangeLang={setLang}
-        themePref={themePref}
-        onChangeTheme={setThemePref}
-        user={user}
-        onSignOut={handleSignOut}
-        activeProject={activeProject}
-        onBackToProjects={() => setActiveProjectId(null)}
-        activeSection={activeSection}
-        onChangeSection={setActiveSection}
-        activeEngineId={activeEngineId}
-        engineLoadingStatus={engineStatus}
-        onSelectEngine={handleSelectEngine}
-        quota={user ? quota : null}
-        onOpenFirebaseConfig={() => setFbModalOpen(true)}
-      />
+    <>
+      <ParticleBackground theme={theme} />
 
-      {!user ? (
-        <AuthStudioPage
-          lang={lang}
-          onAuthenticated={(u) => setUser(u)}
-          onOpenFirebaseConfig={() => setFbModalOpen(true)}
-        />
-      ) : !activeProject ? (
-        <ProjectsHubPage
-          lang={lang}
-          projects={projects}
-          onOpenProject={(proj) => {
-            setActiveProjectId(proj.id);
-            setActiveSection('learn');
-          }}
-          onCreateProject={handleCreateProject}
-          onDeleteProject={handleDeleteProject}
-        />
-      ) : activeSection === 'learn' ? (
-        <LearnWorkspace
-          lang={lang}
-          project={activeProject}
-          engineId={activeEngineId}
-          onUpdateProject={handleUpdateProject}
-        />
-      ) : activeSection === 'play' ? (
-        <PlayWorkspace
-          lang={lang}
-          project={activeProject}
-          onUpdateProject={handleUpdateProject}
-        />
-      ) : (
-        <CreateWorkspace
+      <div className="app-shell">
+        <TopBar
+          activeSection={activeSection}
+          onSelectSection={setActiveSection}
+          theme={theme}
+          onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
           lang={lang}
           user={user}
-          project={activeProject}
-          quota={quota}
-          onQuotaUpdated={setQuota}
-          onUpdateProject={handleUpdateProject}
+          onOpenAuth={() => setAuthOpen(true)}
+          onOpenSettings={() => setSettingsOpen(true)}
+          onLogOut={handleLogOut}
+          onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
         />
-      )}
 
-      {fbModalOpen && (
-        <FirebaseConfigModal lang={lang} onClose={() => setFbModalOpen(false)} />
-      )}
-    </div>
+        <div className="workspace-body">
+          <HistorySidebar
+            open={sidebarOpen}
+            onCloseMobile={() => setSidebarOpen(false)}
+            projects={projects}
+            activeProjectId={activeProject.id}
+            onSelectProject={handleSelectProject}
+            onCreateProject={handleCreateProject}
+            onDeleteProject={handleDeleteProject}
+            quota={quota}
+            lang={lang}
+          />
+
+          <main className={`main-stage ${sidebarOpen ? '' : 'sidebar-collapsed'}`}>
+            <div className="stage-inner" key={activeSection}>
+              {activeSection === 'home' && (
+                <HomeSection
+                  lang={lang}
+                  user={user}
+                  aiStatus={aiStatus}
+                  onPreloadModel={handlePreloadModel}
+                  onNavigate={setActiveSection}
+                  onOpenAuth={() => setAuthOpen(true)}
+                />
+              )}
+
+              {activeSection === 'office' && (
+                <OfficeSection
+                  project={activeProject}
+                  lang={lang}
+                  quota={quota}
+                  aiStatus={aiStatus}
+                  onPreloadModel={handlePreloadModel}
+                  onGenerateWithAi={handleGenerateOffice}
+                  onEditWithAi={handleEditOffice}
+                  onAddDocument={handleAddDocument}
+                  onUpdateDocument={handleUpdateDocument}
+                  onSelectDocument={(docId) =>
+                    persistProject({ ...activeProject, activeDocId: docId })
+                  }
+                  onRemoveDocument={handleRemoveDocument}
+                />
+              )}
+
+              {activeSection === 'homework' && (
+                <HomeworkSection
+                  project={activeProject}
+                  lang={lang}
+                  aiStatus={aiStatus}
+                  onPreloadModel={handlePreloadModel}
+                  onSolveHomework={handleSolveHomework}
+                  onDeleteHomeworkEntry={handleDeleteHomeworkEntry}
+                />
+              )}
+            </div>
+
+            <CreditsFooter lang={lang} />
+          </main>
+        </div>
+      </div>
+
+      <AuthModal
+        open={authOpen}
+        lang={lang}
+        onClose={() => setAuthOpen(false)}
+        onAuthenticated={(loggedInUser) => setUser(loggedInUser)}
+      />
+
+      <SettingsModal
+        key={`${user?.uid || 'none'}-${settingsOpen ? 'open' : 'closed'}`}
+        open={settingsOpen}
+        user={user}
+        quota={quota}
+        theme={theme}
+        lang={lang}
+        onChangeTheme={setTheme}
+        onChangeLang={setLang}
+        onSaveProfile={handleSaveProfile}
+        onClose={() => setSettingsOpen(false)}
+      />
+    </>
   );
-};
+}
 
 export default App;
