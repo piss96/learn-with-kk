@@ -119,7 +119,13 @@ export async function initializeLocalEngine(
       throw new Error('WebGPU is not available on this device/browser. Switch to Qwen 2.5 0.5B (CPU/WASM) or Instant Local Engine.');
     }
     onProgress?.(`Loading ${modelMeta.name} via WebGPU...`, 4);
-    const webllm = await import('@mlc-ai/web-llm');
+    const webllmUrl = 'https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.80/+esm';
+    const webllm = (await import(/* @vite-ignore */ webllmUrl)) as {
+      CreateMLCEngine: (
+        modelId: string,
+        opts: { initProgressCallback: (report: { text: string; progress: number }) => void }
+      ) => Promise<{ chat: unknown }>;
+    };
     const engine = await webllm.CreateMLCEngine(modelMeta.modelRepoId!, {
       initProgressCallback: (report: { text: string; progress: number }) => {
         onProgress?.(report.text, Math.round((report.progress || 0) * 100));

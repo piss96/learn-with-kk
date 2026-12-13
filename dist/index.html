@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Learn with KK — Free &amp; Open-Source Local AI Learning Studio</title>
+    <meta
+      name="description"
+      content="Learn with KK is a 100% free, open-source creative learning workspace powered by on-device local AI. Create topic-based projects, chat to build your knowledge bank, play interactive quizzes and mini-games, and generate or edit PPTX, DOCX, XLSX, Google Docs, and visuals."
+    />
+    <meta name="theme-color" content="#0e1013" />
+    <meta property="og:title" content="Learn with KK — Free Local AI Learning Studio" />
+    <meta
+      property="og:description"
+      content="Create learning projects, chat with local in-browser AI, play customizable quizzes &amp; mini-games, and create or edit documents, slides, spreadsheets, and visuals."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="/images/flow-studio-cover.jpg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Space+Grotesk:wght@500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var pref = localStorage.getItem('lwkk_theme_pref') || 'dark';
+          var resolved =
+            pref === 'system'
+              ? window.matchMedia('(prefers-color-scheme: dark)').matches
+                ? 'dark'
+                : 'light'
+              : pref;
+          document.documentElement.setAttribute('data-theme', resolved);
+        } catch (e) {}
+      })();
+    </script>
+      <link rel="stylesheet" href="./app.css" />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
