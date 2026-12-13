@@ -660,7 +660,7 @@ export async function solveHomeworkWithAi(params: {
 
   const { text: raw, modelLabel } = await runCloudAiInference({
     systemPrompt:
-      'You are KK Studio Homework Solver. Respond in the same language as the student question or image text (Vietnamese or English). Always structure your response into EXACTLY two clearly labeled sections:\nANSWER:\n<direct, clear final answer>\n\nWHY_AND_HOW:\n<clear step-by-step explanation of why this answer is correct and how to solve the problem>',
+      'You are KK Studio Homework Solver. Respond in the same language as the student question or image text (Vietnamese or English). Write math in clean, easy-to-read plain text with Unicode symbols (×, ÷, ², √, ≠, ≤, ≥) — do NOT use LaTeX $...$ or \\frac syntax. Always structure your response into EXACTLY two clearly labeled sections:\nANSWER:\n<direct, clear final answer>\n\nWHY_AND_HOW:\n<clear step-by-step explanation of why this answer is correct and how to solve the problem>',
     userPrompt: userText,
     imageDataUrl,
     maxTokens: 1400,
