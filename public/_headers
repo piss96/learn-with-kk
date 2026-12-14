@@ -3,4 +3,4 @@
   X-Frame-Options: DENY
   Referrer-Policy: strict-origin-when-cross-origin
   Permissions-Policy: camera=(), microphone=(), geolocation=()
-  Content-Security-Policy: default-src 'self'; script-src 'self' https://js.puter.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://learn-with-kk-default-rtdb.asia-southeast1.firebasedatabase.app https://*.puter.com wss://*.puter.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'sha256-X1g7VliCoXY1Oe2DwhsdBXJgKmYrFC4LjQAg1pm6E8Q=' https://js.puter.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https:; connect-src 'self' https://learn-with-kk-default-rtdb.asia-southeast1.firebasedatabase.app https://*.puter.com wss://*.puter.com; frame-ancestors 'none'; base-uri 'self'; form-action 'self'
