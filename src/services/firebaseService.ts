@@ -222,8 +222,11 @@ export function signOutAccount(): void {
 function sanitizeProjectForCloud(project: StudioProject): StudioProject {
   return {
     ...project,
-    homework: (project.homework || []).map((hw) => {
-      if (hw.imageDataUrl && hw.imageDataUrl.length > 220_000) {
+    documents: (project.documents || []).slice(0, 15),
+    lessons: (project.lessons || []).slice(0, 25),
+    funPacks: (project.funPacks || []).slice(0, 15),
+    homework: (project.homework || []).slice(0, 25).map((hw) => {
+      if (hw.imageDataUrl && hw.imageDataUrl.length > 180_000) {
         return { ...hw, imageDataUrl: undefined };
       }
       return hw;

@@ -1,19 +1,69 @@
 const PRIMARY_MODEL = '@cf/qwen/qwen3.8-27b';
 const SECONDARY_MODEL = '@cf/google/gemma-4-26b-a4b-it';
 
-const CORS_HEADERS = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
-};
+const ALLOWED_ORIGINS = new Set([
+  'https://learnwithkk.pages.dev',
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  'http://localhost:8788',
+]);
 
-function jsonResponse(data, status = 200) {
+const MAX_SYSTEM_CHARS = 4000;
+const MAX_PROMPT_CHARS = 12000;
+const MAX_IMAGE_CHARS = 3_500_000;
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX_REQ = 25;
+const ipBuckets = new Map();
+
+function isAllowedOrigin(origin) {
+  if (!origin) return true;
+  if (ALLOWED_ORIGINS.has(origin)) return true;
+  try {
+    const url = new URL(origin);
+    return url.protocol === 'https:' && url.hostname.endsWith('.learnwithkk.pages.dev');
+  } catch {
+    return false;
+  }
+}
+
+function corsHeadersFor(request) {
+  const origin = request?.headers?.get('Origin') || '';
+  const allowOrigin = origin && isAllowedOrigin(origin) ? origin : 'https://learnwithkk.pages.dev';
+  return {
+    'Access-Control-Allow-Origin': allowOrigin,
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    Vary: 'Origin',
+  };
+}
+
+function checkRateLimit(request) {
+  const ip =
+    request?.headers?.get('CF-Connecting-IP') ||
+    request?.headers?.get('X-Forwarded-For')?.split(',')[0]?.trim() ||
+    'unknown';
+  const now = Date.now();
+  const entry = ipBuckets.get(ip);
+  if (!entry || now - entry.windowStart >= RATE_LIMIT_WINDOW_MS) {
+    if (ipBuckets.size > 500) ipBuckets.clear();
+    ipBuckets.set(ip, { windowStart: now, count: 1 });
+    return true;
+  }
+  if (entry.count >= RATE_LIMIT_MAX_REQ) {
+    return false;
+  }
+  entry.count += 1;
+  return true;
+}
+
+function jsonResponse(data, status = 200, request = null) {
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       'Content-Type': 'application/json; charset=utf-8',
       'Cache-Control': 'no-store',
-      ...CORS_HEADERS,
+      'X-Content-Type-Options': 'nosniff',
+      ...corsHeadersFor(request),
     },
   });
 }
@@ -155,46 +205,78 @@ async function runOptionalGeminiFallback(env, { systemPrompt, userPrompt, imageD
   };
 }
 
-export async function onRequestOptions() {
-  return new Response(null, { status: 204, headers: CORS_HEADERS });
+export async function onRequestOptions(context) {
+  const { request } = context;
+  const origin = request.headers.get('Origin') || '';
+  if (origin && !isAllowedOrigin(origin)) {
+    return new Response(null, { status: 403 });
+  }
+  return new Response(null, { status: 204, headers: corsHeadersFor(request) });
 }
 
 export async function onRequestGet(context) {
-  const { env } = context;
+  const { request, env } = context;
   const hasWorkersAi = Boolean(env && env.AI);
   const hasGemini = Boolean(env && env.GEMINI_API_KEY);
-  return jsonResponse({
-    ok: hasWorkersAi || hasGemini,
-    provider: hasWorkersAi ? 'cloudflare-workers-ai' : hasGemini ? 'gemini-api' : 'none',
-    model: hasWorkersAi ? PRIMARY_MODEL : hasGemini ? env.GEMINI_MODEL || 'gemini-3.1-flash-lite' : null,
-    modelLabel: hasWorkersAi
-      ? 'Qwen 3.8 27B (Cloudflare Edge)'
-      : hasGemini
-      ? `${env.GEMINI_MODEL || 'gemini-3.1-flash-lite'} (Cloud API)`
-      : 'Unbound',
-  });
+  return jsonResponse(
+    {
+      ok: hasWorkersAi || hasGemini,
+      provider: hasWorkersAi ? 'cloudflare-workers-ai' : hasGemini ? 'gemini-api' : 'none',
+      model: hasWorkersAi ? PRIMARY_MODEL : hasGemini ? env.GEMINI_MODEL || 'gemini-3.1-flash-lite' : null,
+      modelLabel: hasWorkersAi
+        ? 'Qwen 3.8 27B (Cloudflare Edge)'
+        : hasGemini
+        ? `${env.GEMINI_MODEL || 'gemini-3.1-flash-lite'} (Cloud API)`
+        : 'Unbound',
+    },
+    200,
+    request
+  );
 }
 
 export async function onRequestPost(context) {
   const { request, env } = context;
 
+  const origin = request.headers.get('Origin') || '';
+  if (origin && !isAllowedOrigin(origin)) {
+    return jsonResponse({ error: 'Origin not allowed.' }, 403, request);
+  }
+
+  if (!checkRateLimit(request)) {
+    return jsonResponse(
+      { error: 'Too many requests. Please wait a minute and try again.', fallbackSuggested: true },
+      429,
+      request
+    );
+  }
+
   let body;
   try {
     body = await request.json();
   } catch {
-    return jsonResponse({ error: 'Invalid JSON request body.' }, 400);
+    return jsonResponse({ error: 'Invalid JSON request body.' }, 400, request);
   }
 
-  const systemPrompt = typeof body?.systemPrompt === 'string' ? body.systemPrompt.trim() : '';
-  const userPrompt = typeof body?.userPrompt === 'string' ? body.userPrompt.trim() : '';
-  const imageDataUrl =
+  const systemPrompt =
+    typeof body?.systemPrompt === 'string' ? body.systemPrompt.trim().slice(0, MAX_SYSTEM_CHARS) : '';
+  const userPrompt =
+    typeof body?.userPrompt === 'string' ? body.userPrompt.trim().slice(0, MAX_PROMPT_CHARS) : '';
+  const rawImage =
     typeof body?.imageDataUrl === 'string' && body.imageDataUrl.startsWith('data:image/')
       ? body.imageDataUrl
       : undefined;
+  if (rawImage && rawImage.length > MAX_IMAGE_CHARS) {
+    return jsonResponse(
+      { error: 'Image is too large. Please upload a smaller image (under 2.5 MB).' },
+      413,
+      request
+    );
+  }
+  const imageDataUrl = rawImage;
   const maxTokens = body?.maxTokens || 1800;
 
   if (!userPrompt && !imageDataUrl) {
-    return jsonResponse({ error: 'Prompt or image is required.' }, 400);
+    return jsonResponse({ error: 'Prompt or image is required.' }, 400, request);
   }
 
   const errors = [];
@@ -214,7 +296,7 @@ export async function onRequestPost(context) {
         'Qwen 3.8 27B (Cloudflare Edge)',
         reqArgs
       );
-      return jsonResponse(output, 200);
+      return jsonResponse(output, 200, request);
     } catch (err) {
       errors.push(`Qwen 3.8 27B: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -226,7 +308,7 @@ export async function onRequestPost(context) {
         'Gemma 4 26B (Cloudflare Edge)',
         reqArgs
       );
-      return jsonResponse(fallbackOutput, 200);
+      return jsonResponse(fallbackOutput, 200, request);
     } catch (err) {
       errors.push(`Gemma 4 26B: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -242,7 +324,7 @@ export async function onRequestPost(context) {
         imageDataUrl,
         maxTokens,
       });
-      if (output) return jsonResponse(output, 200);
+      if (output) return jsonResponse(output, 200, request);
     } catch (err) {
       errors.push(`Gemini: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -253,6 +335,7 @@ export async function onRequestPost(context) {
       error: errors.join(' | ') || 'Cloud AI backend is not configured.',
       fallbackSuggested: true,
     },
-    503
+    503,
+    request
   );
 }

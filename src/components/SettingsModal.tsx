@@ -24,7 +24,7 @@ interface SettingsModalProps {
 
 async function compressAvatarFile(file: File): Promise<string> {
   const bitmap = await createImageBitmap(file);
-  const size = 160;
+  const size = 112;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -35,7 +35,7 @@ async function compressAvatarFile(file: File): Promise<string> {
   const sx = (bitmap.width - minSide) / 2;
   const sy = (bitmap.height - minSide) / 2;
   ctx.drawImage(bitmap, sx, sy, minSide, minSide, 0, 0, size, size);
-  return canvas.toDataURL('image/jpeg', 0.82);
+  return canvas.toDataURL('image/jpeg', 0.78);
 }
 
 export function SettingsModal({
