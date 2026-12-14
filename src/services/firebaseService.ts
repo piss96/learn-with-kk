@@ -94,21 +94,30 @@ function persistSessionUser(user: UserProfile | null): void {
 export async function signUpAccount(
   displayName: string,
   email: string,
-  password: string
+  password: string,
+  lang: 'en' | 'vi' = 'vi'
 ): Promise<UserProfile> {
   const cleanEmail = email.trim().toLowerCase();
   const cleanName = displayName.trim() || cleanEmail.split('@')[0];
   if (!cleanEmail.includes('@') || !cleanEmail.includes('.')) {
-    throw new Error('Please enter a valid email address.');
+    throw new Error(
+      lang === 'vi' ? 'Vui lòng nhập địa chỉ email hợp lệ.' : 'Please enter a valid email address.'
+    );
   }
   if (password.length < 6) {
-    throw new Error('Password must be at least 6 characters.');
+    throw new Error(
+      lang === 'vi' ? 'Mật khẩu phải có ít nhất 6 ký tự.' : 'Password must be at least 6 characters.'
+    );
   }
 
   const emailKey = normalizeEmailKey(cleanEmail);
   const existing = await rtdbRequest<AccountRecord>(`accounts/${emailKey}`, 'GET').catch(() => null);
   if (existing && existing.uid) {
-    throw new Error('An account with this email already exists. Please sign in instead.');
+    throw new Error(
+      lang === 'vi'
+        ? 'Email này đã có tài khoản. Vui lòng chuyển sang Đăng nhập.'
+        : 'An account with this email already exists. Please sign in instead.'
+    );
   }
 
   const uid = `usr_${crypto.randomUUID().replace(/-/g, '').slice(0, 20)}`;
@@ -142,21 +151,33 @@ export async function signUpAccount(
   return profile;
 }
 
-export async function signInAccount(email: string, password: string): Promise<UserProfile> {
+export async function signInAccount(
+  email: string,
+  password: string,
+  lang: 'en' | 'vi' = 'vi'
+): Promise<UserProfile> {
   const cleanEmail = email.trim().toLowerCase();
   if (!cleanEmail.includes('@')) {
-    throw new Error('Please enter a valid email address.');
+    throw new Error(
+      lang === 'vi' ? 'Vui lòng nhập địa chỉ email hợp lệ.' : 'Please enter a valid email address.'
+    );
   }
 
   const emailKey = normalizeEmailKey(cleanEmail);
   const existing = await rtdbRequest<AccountRecord>(`accounts/${emailKey}`, 'GET');
   if (!existing || !existing.uid) {
-    throw new Error('No account found for this email. Create a free account first.');
+    throw new Error(
+      lang === 'vi'
+        ? 'Không tìm thấy tài khoản với email này. Hãy tạo tài khoản miễn phí trước.'
+        : 'No account found for this email. Create a free account first.'
+    );
   }
 
   const candidateHash = await hashPasswordPBKDF2(password, existing.salt);
   if (candidateHash !== existing.passwordHash) {
-    throw new Error('Incorrect password. Please try again.');
+    throw new Error(
+      lang === 'vi' ? 'Mật khẩu chưa chính xác. Vui lòng thử lại.' : 'Incorrect password. Please try again.'
+    );
   }
 
   const remoteProfile = await rtdbRequest<UserProfile>(`users/${existing.uid}/profile`, 'GET').catch(() => null);

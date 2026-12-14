@@ -9,25 +9,21 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { t } from '../i18n/strings';
-import type { ActiveSection, AiEngineStatus, Language, UserProfile } from '../types/app';
+import type { ActiveSection, AiEngineStatus, Language } from '../types/app';
 import { AiStatusBar } from './AiStatusBar';
 
 interface HomeSectionProps {
   lang: Language;
-  user: UserProfile | null;
   aiStatus: AiEngineStatus;
   onRecheckAi: () => void;
   onNavigate: (section: ActiveSection) => void;
-  onOpenAuth: () => void;
 }
 
 export function HomeSection({
   lang,
-  user,
   aiStatus,
   onRecheckAi,
   onNavigate,
-  onOpenAuth,
 }: HomeSectionProps) {
   const copy = t(lang);
 
@@ -83,17 +79,6 @@ export function HomeSection({
             <FileSpreadsheet size={16} />
             <span>{copy.heroCtaOffice}</span>
           </button>
-
-          {!user && (
-            <button
-              id="home-cta-auth-btn"
-              type="button"
-              className="btn"
-              onClick={onOpenAuth}
-            >
-              <span>{copy.heroCtaAccount}</span>
-            </button>
-          )}
         </div>
       </section>
 

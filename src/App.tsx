@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import { AuthModal } from './components/AuthModal';
 import { CreditsFooter } from './components/CreditsFooter';
 import { FunSection } from './components/FunSection';
 import { HistorySidebar } from './components/HistorySidebar';
 import { HomeSection } from './components/HomeSection';
 import { HomeworkSection } from './components/HomeworkSection';
 import { LessonSection } from './components/LessonSection';
+import { LoginPage } from './components/LoginPage';
 import { OfficeSection } from './components/OfficeSection';
 import { ParticleBackground } from './components/ParticleBackground';
 import { SettingsModal } from './components/SettingsModal';
@@ -74,7 +74,7 @@ export function App() {
   });
   const [lang, setLang] = useState<Language>(() => {
     const saved = localStorage.getItem(LANG_STORAGE_KEY);
-    return saved === 'vi' ? 'vi' : 'en';
+    return saved === 'en' ? 'en' : 'vi';
   });
   const [activeSection, setActiveSection] = useState<ActiveSection>('home');
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => window.innerWidth > 960);
@@ -89,11 +89,10 @@ export function App() {
   });
 
   const [aiStatus, setAiStatus] = useState<AiEngineStatus>(() => getInitialAiStatus());
-  const [authOpen, setAuthOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [pendingFunTopic, setPendingFunTopic] = useState<string>('');
 
-  const activeUid = user?.uid || 'guest_local';
+  const activeUid = user?.uid || '';
   const copy = t(lang);
 
   useEffect(() => {
@@ -106,6 +105,7 @@ export function App() {
   }, [theme]);
 
   useEffect(() => {
+    document.documentElement.lang = lang;
     localStorage.setItem(LANG_STORAGE_KEY, lang);
   }, [lang]);
 
@@ -128,6 +128,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if (!activeUid) return;
     let cancelled = false;
     const hydrate = async () => {
       const [loadedProjects, loadedQuota] = await Promise.all([
@@ -442,6 +443,11 @@ export function App() {
 
   const handleLogOut = () => {
     signOutAccount();
+    setSettingsOpen(false);
+    setProjects([]);
+    setActiveProjectId(null);
+    setPendingFunTopic('');
+    setActiveSection('home');
     setUser(null);
   };
 
@@ -449,6 +455,28 @@ export function App() {
     const saved = await updateUserProfile(updatedProfile);
     setUser(saved);
   };
+
+  const handleToggleTheme = () => {
+    setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'));
+  };
+
+  if (!user) {
+    return (
+      <>
+        <ParticleBackground theme={theme} />
+        <LoginPage
+          lang={lang}
+          onChangeLang={setLang}
+          theme={theme}
+          onToggleTheme={handleToggleTheme}
+          onAuthenticated={(loggedInUser) => {
+            setActiveSection('home');
+            setUser(loggedInUser);
+          }}
+        />
+      </>
+    );
+  }
 
   return (
     <>
@@ -459,10 +487,10 @@ export function App() {
           activeSection={activeSection}
           onSelectSection={setActiveSection}
           theme={theme}
-          onToggleTheme={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+          onToggleTheme={handleToggleTheme}
           lang={lang}
+          onChangeLang={setLang}
           user={user}
-          onOpenAuth={() => setAuthOpen(true)}
           onOpenSettings={() => setSettingsOpen(true)}
           onLogOut={handleLogOut}
           onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
@@ -486,11 +514,9 @@ export function App() {
               {activeSection === 'home' && (
                 <HomeSection
                   lang={lang}
-                  user={user}
                   aiStatus={aiStatus}
                   onRecheckAi={handleRecheckAi}
                   onNavigate={setActiveSection}
-                  onOpenAuth={() => setAuthOpen(true)}
                 />
               )}
 
@@ -554,15 +580,8 @@ export function App() {
         </div>
       </div>
 
-      <AuthModal
-        open={authOpen}
-        lang={lang}
-        onClose={() => setAuthOpen(false)}
-        onAuthenticated={(loggedInUser) => setUser(loggedInUser)}
-      />
-
       <SettingsModal
-        key={`${user?.uid || 'none'}-${settingsOpen ? 'open' : 'closed'}`}
+        key={`${user.uid}-${settingsOpen ? 'open' : 'closed'}`}
         open={settingsOpen}
         user={user}
         quota={quota}

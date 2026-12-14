@@ -65,7 +65,9 @@ export function SettingsModal({
       const dataUrl = await compressAvatarFile(file);
       setAvatarUrl(dataUrl);
     } catch {
-      setNotice('Could not read that image file.');
+      setNotice(
+        lang === 'vi' ? 'Không thể đọc tệp hình ảnh đó.' : 'Could not read that image file.'
+      );
     }
   };
 
@@ -177,8 +179,8 @@ export function SettingsModal({
                 value={lang}
                 onChange={(e) => onChangeLang(e.target.value as Language)}
               >
-                <option value="en">English</option>
                 <option value="vi">Tiếng Việt</option>
+                <option value="en">English</option>
               </select>
             </div>
 

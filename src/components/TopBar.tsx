@@ -10,7 +10,6 @@ import {
   PanelLeft,
   Settings,
   Sun,
-  User,
 } from 'lucide-react';
 import { t } from '../i18n/strings';
 import type { ActiveSection, Language, ThemeMode, UserProfile } from '../types/app';
@@ -21,8 +20,8 @@ interface TopBarProps {
   theme: ThemeMode;
   onToggleTheme: () => void;
   lang: Language;
-  user: UserProfile | null;
-  onOpenAuth: () => void;
+  onChangeLang: (lang: Language) => void;
+  user: UserProfile;
   onOpenSettings: () => void;
   onLogOut: () => void;
   onToggleSidebar: () => void;
@@ -41,8 +40,8 @@ export function TopBar({
   theme,
   onToggleTheme,
   lang,
+  onChangeLang,
   user,
-  onOpenAuth,
   onOpenSettings,
   onLogOut,
   onToggleSidebar,
@@ -141,8 +140,36 @@ export function TopBar({
         </button>
       </nav>
 
-      {/* Top right: theme switch directly left of profile picture */}
+      {/* Top right: Language switch (VI/EN) -> Theme switch -> Profile picture */}
       <div className="topbar-right">
+        <div
+          id="lang-switch-group"
+          className="lang-switch-pill"
+          role="group"
+          aria-label={copy.langSwitchAria}
+        >
+          <button
+            id="lang-btn-vi"
+            type="button"
+            className={`lang-option-btn ${lang === 'vi' ? 'active' : ''}`}
+            onClick={() => onChangeLang('vi')}
+            aria-pressed={lang === 'vi'}
+            title="Tiếng Việt"
+          >
+            VI
+          </button>
+          <button
+            id="lang-btn-en"
+            type="button"
+            className={`lang-option-btn ${lang === 'en' ? 'active' : ''}`}
+            onClick={() => onChangeLang('en')}
+            aria-pressed={lang === 'en'}
+            title="English"
+          >
+            EN
+          </button>
+        </div>
+
         <button
           id="theme-toggle-switch"
           type="button"
@@ -164,80 +191,65 @@ export function TopBar({
         </button>
 
         <div className="avatar-menu-wrap" ref={menuRef}>
-          {user ? (
-            <>
-              <button
-                id="profile-avatar-btn"
-                type="button"
-                className="avatar-btn"
-                onClick={() => setMenuOpen((prev) => !prev)}
-                aria-haspopup="menu"
-                aria-expanded={menuOpen}
-                aria-label="Account menu"
-                title={user.displayName}
+          <button
+            id="profile-avatar-btn"
+            type="button"
+            className="avatar-btn"
+            onClick={() => setMenuOpen((prev) => !prev)}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            aria-label="Account menu"
+            title={user.displayName}
+          >
+            {user.avatarUrl ? (
+              <img src={user.avatarUrl} alt={user.displayName} className="avatar-img" />
+            ) : (
+              <span
+                className="avatar-initials"
+                style={{ background: user.avatarTone || '#272c38' }}
               >
-                {user.avatarUrl ? (
-                  <img src={user.avatarUrl} alt={user.displayName} className="avatar-img" />
-                ) : (
-                  <span
-                    className="avatar-initials"
-                    style={{ background: user.avatarTone || '#272c38' }}
-                  >
-                    {getInitials(user.displayName)}
-                  </span>
-                )}
-              </button>
+                {getInitials(user.displayName)}
+              </span>
+            )}
+          </button>
 
-              {menuOpen && (
-                <div
-                  id="profile-dropdown-menu"
-                  className="glass-panel-strong avatar-dropdown"
-                  role="menu"
-                >
-                  <div className="avatar-dropdown-head">
-                    <div className="avatar-dropdown-name">{user.displayName}</div>
-                    <div className="avatar-dropdown-email">{user.email}</div>
-                  </div>
-                  <button
-                    id="dropdown-settings-btn"
-                    type="button"
-                    className="dropdown-item-btn"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onOpenSettings();
-                    }}
-                  >
-                    <Settings size={15} />
-                    <span>{copy.settings}</span>
-                  </button>
-                  <button
-                    id="dropdown-logout-btn"
-                    type="button"
-                    className="dropdown-item-btn danger"
-                    role="menuitem"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      onLogOut();
-                    }}
-                  >
-                    <LogOut size={15} />
-                    <span>{copy.logOut}</span>
-                  </button>
-                </div>
-              )}
-            </>
-          ) : (
-            <button
-              id="profile-signin-btn"
-              type="button"
-              className="avatar-btn"
-              onClick={onOpenAuth}
-              aria-label={copy.signIn}
-              title={copy.signIn}
+          {menuOpen && (
+            <div
+              id="profile-dropdown-menu"
+              className="glass-panel-strong avatar-dropdown"
+              role="menu"
             >
-              <User size={17} />
-            </button>
+              <div className="avatar-dropdown-head">
+                <div className="avatar-dropdown-name">{user.displayName}</div>
+                <div className="avatar-dropdown-email">{user.email}</div>
+              </div>
+              <button
+                id="dropdown-settings-btn"
+                type="button"
+                className="dropdown-item-btn"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenSettings();
+                }}
+              >
+                <Settings size={15} />
+                <span>{copy.settings}</span>
+              </button>
+              <button
+                id="dropdown-logout-btn"
+                type="button"
+                className="dropdown-item-btn danger"
+                role="menuitem"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onLogOut();
+                }}
+              >
+                <LogOut size={15} />
+                <span>{copy.logOut}</span>
+              </button>
+            </div>
           )}
         </div>
       </div>

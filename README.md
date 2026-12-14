@@ -14,8 +14,10 @@ KK Studio is a free, open-source web application powered by **remote serverless 
 3. **Automatic Serverless Cloud Backup — Puter Cloud (`google/gemini-3.8-flash`)**
    - Zero-key fallback for non-Cloudflare hosting or if Cloudflare's free daily Neuron allowance is reached.
 
-## Sections (`Home · Lesson · Fun · Homework · Office`)
+## Login, Language & Sections (`Home · Lesson · Fun · Homework · Office`)
 
+- **Liquid-Glass Login Page**: First-time visitors land on a dedicated Sign In / Sign Up screen with live particles and instant language/theme controls; logging out returns cleanly to the login screen.
+- **Vietnamese Default + Instant Switcher**: Defaults to **Vietnamese (`VI`)** with a compact `VI | EN` toggle in the top-right corner directly to the left of the Light/Dark switch on every screen.
 - **Home**: Overview of all features, 3-step guide, mission, data transparency notice, and team credits.
 - **Lesson**: Ask about any topic or subject (English or Vietnamese) and receive three structured cards: **Answer & Core Explanation**, **How to Do It**, and **What to Do to Improve** — with a 1-click button to practice that topic in Fun.
 - **Fun**: Type any subject or topic you want to learn and play randomized AI-generated games: **Jigsaw Puzzle** (custom generated 3×3 / 4×4 visual topic poster), **ABCD Quiz**, **Memory Match**, **True / False Blitz**, and **Word Scramble**.
