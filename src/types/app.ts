@@ -21,21 +21,178 @@ export interface DailyQuota {
   editsUsed: number;
 }
 
+/* --------------------------------------------------------------------------
+   PowerPoint / Canva Canvas Studio Models
+   -------------------------------------------------------------------------- */
+
+export type SlideThemeId =
+  | 'obsidian'
+  | 'editorial'
+  | 'ocean'
+  | 'botanical'
+  | 'slate'
+  | 'terracotta'
+  | 'midnight'
+  | 'minimal'
+  | 'paper'
+  | 'sand';
+
+export type SlideLayout =
+  | 'hero'
+  | 'split'
+  | 'cards'
+  | 'metrics'
+  | 'timeline'
+  | 'comparison'
+  | 'quote'
+  | 'content'
+  | 'freeform';
+
+export type SlideElementKind =
+  | 'heading'
+  | 'text'
+  | 'bullets'
+  | 'badge'
+  | 'card'
+  | 'metric'
+  | 'shape'
+  | 'image'
+  | 'progress';
+
+export interface SlideElement {
+  id: string;
+  kind: SlideElementKind;
+  x: number; // % of slide width (0..100)
+  y: number; // % of slide height (0..100)
+  w: number; // % of slide width
+  h: number; // % of slide height
+  zIndex?: number;
+  text?: string;
+  label?: string;
+  value?: string;
+  bullets?: string[];
+  imageUrl?: string;
+  shapeType?: 'rect' | 'rounded' | 'circle' | 'line';
+  bgColor?: string;
+  borderColor?: string;
+  textColor?: string;
+  accentColor?: string;
+  fontSize?: number;
+  fontFamily?: 'sans' | 'serif' | 'mono';
+  fontWeight?: 'normal' | 'bold';
+  italic?: boolean;
+  underline?: boolean;
+  align?: 'left' | 'center' | 'right';
+  borderRadius?: number;
+  opacity?: number;
+}
+
 export interface SlideData {
   id: string;
   title: string;
   subtitle: string;
   bullets: string[];
-  theme: 'obsidian' | 'paper' | 'slate' | 'sand';
+  theme: SlideThemeId;
+  layout?: SlideLayout;
+  eyebrow?: string;
+  notes?: string;
+  bgColor?: string;
+  accentColor?: string;
+  elements?: SlideElement[];
+}
+
+/* --------------------------------------------------------------------------
+   Word Publication Studio Models
+   -------------------------------------------------------------------------- */
+
+export type WordThemeId = 'editorial' | 'executive' | 'academic' | 'botanical' | 'minimal';
+
+export type WordBlockKind =
+  | 'h1'
+  | 'h2'
+  | 'paragraph'
+  | 'callout'
+  | 'bullets'
+  | 'numbered'
+  | 'table'
+  | 'quote'
+  | 'image'
+  | 'divider';
+
+export interface WordBlock {
+  id: string;
+  kind: WordBlockKind;
+  text?: string;
+  label?: string;
+  calloutTone?: 'accent' | 'info' | 'tip' | 'warn';
+  items?: string[];
+  rows?: string[][];
+  imageUrl?: string;
+  align?: 'left' | 'center' | 'right';
+  bold?: boolean;
+  italic?: boolean;
+  textColor?: string;
 }
 
 export interface WordDocData {
   html: string;
+  theme?: WordThemeId;
+  accentColor?: string;
+  fontFamily?: 'sans' | 'serif' | 'mono';
+  pageWidth?: 'standard' | 'wide';
+  categoryBadge?: string;
+  docTitle?: string;
+  docSubtitle?: string;
+  authorLine?: string;
+  blocks?: WordBlock[];
+}
+
+/* --------------------------------------------------------------------------
+   Excel Dashboard & Formula Studio Models
+   -------------------------------------------------------------------------- */
+
+export type SheetThemeId = 'emerald' | 'cobalt' | 'slate' | 'amber' | 'rose';
+export type CellNumFormat = 'auto' | 'number' | 'currency_usd' | 'currency_vnd' | 'percent';
+
+export interface CellStyle {
+  bold?: boolean;
+  italic?: boolean;
+  align?: 'left' | 'center' | 'right';
+  bgColor?: string;
+  textColor?: string;
+  numFormat?: CellNumFormat;
+}
+
+export interface SheetKpi {
+  label: string;
+  formula: string;
+  format?: CellNumFormat;
+}
+
+export interface SheetTab {
+  id: string;
+  name: string;
+  rows: string[][];
+  styles?: Record<string, CellStyle>;
+  kpis?: SheetKpi[];
+  chartTitle?: string;
+  chartLabelCol?: number;
+  chartValueCol?: number;
 }
 
 export interface SheetData {
   sheetName: string;
   rows: string[][];
+  subtitle?: string;
+  theme?: SheetThemeId;
+  accentColor?: string;
+  styles?: Record<string, CellStyle>;
+  kpis?: SheetKpi[];
+  tabs?: SheetTab[];
+  activeTabId?: string;
+  chartTitle?: string;
+  chartLabelCol?: number;
+  chartValueCol?: number;
 }
 
 export interface OfficeDocument {

@@ -514,7 +514,7 @@ export function App() {
           />
 
           <main className={`main-stage ${sidebarOpen ? '' : 'sidebar-collapsed'}`}>
-            <div className="stage-inner" key={activeSection}>
+            <div className={`stage-inner ${activeSection === 'office' ? 'office-wide' : ''}`} key={activeSection}>
               {activeSection === 'home' && (
                 <HomeSection
                   lang={lang}

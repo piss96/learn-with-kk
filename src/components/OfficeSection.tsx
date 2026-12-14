@@ -203,6 +203,56 @@ export function OfficeSection({
           </button>
         </div>
 
+        <div className="office-inspiration-row" aria-label="Prompt suggestions">
+          {(format === 'pptx'
+            ? lang === 'vi'
+              ? [
+                  'Thiết kế 6 slide về Năng lượng Tái tạo 2026 kèm số liệu KPI & lộ trình',
+                  'Pitch deck khởi nghiệp ứng dụng học tập AI phong cách hiện đại',
+                  'Create a 6-slide Ocean-themed deck about Deep Sea Exploration',
+                ]
+              : [
+                  '6-slide startup pitch deck for an AI Study App with KPIs & roadmap',
+                  'Botanical-themed deck on Climate Tech & Renewable Energy 2026',
+                  'Thiết kế 6 slide về Lịch sử Nghệ thuật Việt Nam phong cách biên tập',
+                ]
+            : format === 'docx'
+            ? lang === 'vi'
+              ? [
+                  'Viết báo cáo kế hoạch Marketing Quý 4 có khung tóm tắt & bảng tiến độ',
+                  'Tài liệu ôn tập Sinh học tế bào có bảng so sánh & ghi chú quan trọng',
+                  'Write an Executive Project Proposal for a Smart Campus App with timeline table',
+                ]
+              : [
+                  'Executive Project Proposal for a Smart Campus App with milestone table',
+                  'Academic Study Guide on Modern AI Architectures with comparison table',
+                  'Viết báo cáo phân tích thị trường cà phê Việt Nam 2026 có bảng số liệu',
+                ]
+            : lang === 'vi'
+            ? [
+                'Bảng quản lý chi tiêu sinh viên tháng 12 có công thức SUM & thẻ KPI',
+                'Bảng theo dõi doanh số bán hàng Q4 có công thức doanh thu & biểu đồ',
+                'SaaS Q4 Sales Revenue Tracker in USD with commission formulas & KPIs',
+              ]
+            : [
+                'Monthly Personal Budget Tracker in USD with =SUM, =AVERAGE & live chart',
+                'Q4 E-Commerce Sales Dashboard with unit revenue formulas & KPIs',
+                'Bảng quản lý chi tiêu gia đình tháng 12 bằng VND có công thức tự tính',
+              ]
+          ).map((sample, idx) => (
+            <button
+              key={`insp-${format}-${idx}`}
+              id={`office-sample-prompt-${idx}`}
+              type="button"
+              className="office-insp-chip"
+              onClick={() => setPrompt(sample)}
+            >
+              <Sparkles size={11} />
+              <span>{sample}</span>
+            </button>
+          ))}
+        </div>
+
         <textarea
           id="office-prompt-textarea"
           className="glass-textarea"

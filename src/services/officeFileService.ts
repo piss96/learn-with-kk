@@ -1,4 +1,23 @@
-import type { Language, OfficeDocument, OfficeFormat, SheetData, SlideData } from '../types/app';
+import type {
+  CellNumFormat,
+  Language,
+  OfficeDocument,
+  OfficeFormat,
+  SheetData,
+  SheetTab,
+  SlideData,
+  WordDocData,
+} from '../types/app';
+import {
+  buildDefaultRowStyles,
+  compileDraftToSlide,
+  ensureSheetTabs,
+  ensureSlideElements,
+  ensureWordBlocks,
+  getSlidePalette,
+  WORD_PALETTES,
+  wordBlocksToHtml,
+} from './officeThemes';
 
 function triggerDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -22,6 +41,19 @@ function safeSlug(title: string): string {
   );
 }
 
+function hexNoHash(color: string | undefined, fallback: string): string {
+  if (!color) return fallback;
+  const trimmed = color.trim();
+  if (/^#[0-9a-f]{6}$/i.test(trimmed)) return trimmed.slice(1).toUpperCase();
+  if (/^#[0-9a-f]{3}$/i.test(trimmed)) {
+    const r = trimmed[1];
+    const g = trimmed[2];
+    const b = trimmed[3];
+    return `${r}${r}${g}${g}${b}${b}`.toUpperCase();
+  }
+  return fallback;
+}
+
 export function colIndexToLetter(col: number): string {
   let n = col;
   let result = '';
@@ -42,7 +74,7 @@ export function letterToColIndex(letters: string): number {
 }
 
 /* --------------------------------------------------------------------------
-   Safe Spreadsheet Formula Evaluator (SUM, AVERAGE, MIN, MAX, COUNT, +-*\/)
+   Safe Spreadsheet Formula Evaluator (SUM, AVERAGE, MIN, MAX, COUNT, ROUND, IF, +-*\/)
    -------------------------------------------------------------------------- */
 
 function getNumericCell(rows: string[][], rowIdx: number, colIdx: number, depth: number): number {
@@ -50,7 +82,7 @@ function getNumericCell(rows: string[][], rowIdx: number, colIdx: number, depth:
   const raw = rows[rowIdx]?.[colIdx];
   if (!raw) return 0;
   const evaluated = raw.startsWith('=') ? evaluateFormula(raw, rows, depth + 1) : raw;
-  const num = Number(String(evaluated).replace(/,/g, '').trim());
+  const num = Number(String(evaluated).replace(/[$,₫%\s,]/g, '').trim());
   return Number.isFinite(num) ? num : 0;
 }
 
@@ -141,10 +173,75 @@ function evaluateBasicArithmetic(expr: string): number | null {
   return Number.isFinite(result) ? result : null;
 }
 
+function splitTopLevelArgs(input: string): string[] {
+  const args: string[] = [];
+  let depth = 0;
+  let inQuotes = false;
+  let current = '';
+  for (let i = 0; i < input.length; i++) {
+    const ch = input[i];
+    if (ch === '"') inQuotes = !inQuotes;
+    if (!inQuotes) {
+      if (ch === '(') depth++;
+      else if (ch === ')') depth = Math.max(0, depth - 1);
+      else if (ch === ',' && depth === 0) {
+        args.push(current.trim());
+        current = '';
+        continue;
+      }
+    }
+    current += ch;
+  }
+  if (current.trim()) args.push(current.trim());
+  return args;
+}
+
+function evaluateScalarValue(expr: string, rows: string[][], depth: number): string {
+  const trimmed = expr.trim();
+  if (/^".*"$/.test(trimmed)) return trimmed.slice(1, -1);
+  return evaluateFormula(`=${trimmed}`, rows, depth + 1);
+}
+
 function evaluateFormula(raw: string, rows: string[][], depth = 0): string {
   if (!raw.startsWith('=')) return raw;
   const body = raw.slice(1).trim();
   if (!body) return '';
+
+  // IF(cond, trueVal, falseVal)
+  const ifMatch = body.match(/^IF\((.+)\)$/i);
+  if (ifMatch) {
+    const args = splitTopLevelArgs(ifMatch[1]);
+    if (args.length >= 3) {
+      const condMatch = args[0].match(/^(.+?)(>=|<=|<>|!=|=|>|<)(.+)$/);
+      if (condMatch) {
+        const left = Number(evaluateScalarValue(condMatch[1], rows, depth));
+        const right = Number(evaluateScalarValue(condMatch[3], rows, depth));
+        const op = condMatch[2];
+        let pass = false;
+        if (op === '>=') pass = left >= right;
+        else if (op === '<=') pass = left <= right;
+        else if (op === '>') pass = left > right;
+        else if (op === '<') pass = left < right;
+        else if (op === '=') pass = left === right;
+        else if (op === '<>' || op === '!=') pass = left !== right;
+        return evaluateScalarValue(pass ? args[1] : args[2], rows, depth);
+      }
+    }
+  }
+
+  // ROUND(expr, digits)
+  const roundMatch = body.match(/^ROUND\((.+)\)$/i);
+  if (roundMatch) {
+    const args = splitTopLevelArgs(roundMatch[1]);
+    if (args.length >= 1) {
+      const val = Number(evaluateScalarValue(args[0], rows, depth));
+      const digits = Number(args[1] ?? 0) || 0;
+      if (Number.isFinite(val)) {
+        const f = Math.pow(10, Math.max(0, Math.min(6, digits)));
+        return String(Math.round(val * f) / f);
+      }
+    }
+  }
 
   const fnMatch = body.match(/^(SUM|AVERAGE|AVG|MIN|MAX|COUNT)\((.+)\)$/i);
   if (fnMatch) {
@@ -160,8 +257,14 @@ function evaluateFormula(raw: string, rows: string[][], depth = 0): string {
     return Number.isInteger(out) ? String(out) : out.toFixed(2).replace(/\.?0+$/, '');
   }
 
+  // Inline aggregate replacement inside arithmetic (e.g. =SUM(B2:B5)/COUNT(B2:B5))
+  const withFnsResolved = body.replace(
+    /\b(SUM|AVERAGE|AVG|MIN|MAX|COUNT)\(([^()]+)\)/gi,
+    (_, fnName: string, inner: string) => evaluateFormula(`=${fnName}(${inner})`, rows, depth + 1)
+  );
+
   // Substitute cell references (A1, B2) then evaluate arithmetic safely
-  const substituted = body.replace(/\b([A-Z]+)(\d+)\b/gi, (_, colStr: string, rowStr: string) => {
+  const substituted = withFnsResolved.replace(/\b([A-Z]+)(\d+)\b/gi, (_, colStr: string, rowStr: string) => {
     const c = letterToColIndex(colStr);
     const r = parseInt(rowStr, 10) - 1;
     return String(getNumericCell(rows, r, c, depth + 1));
@@ -172,14 +275,32 @@ function evaluateFormula(raw: string, rows: string[][], depth = 0): string {
   return Number.isInteger(arith) ? String(arith) : arith.toFixed(2).replace(/\.?0+$/, '');
 }
 
-export function evaluateCellDisplay(raw: string, rows: string[][]): string {
+export function evaluateCellDisplay(raw: string, rows: string[][], numFormat?: CellNumFormat): string {
   if (!raw) return '';
-  if (!raw.startsWith('=')) return raw;
-  return evaluateFormula(raw, rows, 0);
+  const evaluated = raw.startsWith('=') ? evaluateFormula(raw, rows, 0) : raw;
+  if (!numFormat || numFormat === 'auto') return evaluated;
+
+  const num = Number(String(evaluated).replace(/[$,₫%\s,]/g, '').trim());
+  if (!Number.isFinite(num)) return evaluated;
+
+  if (numFormat === 'number') {
+    return num.toLocaleString('en-US', { maximumFractionDigits: 2 });
+  }
+  if (numFormat === 'currency_usd') {
+    return `$${num.toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+  }
+  if (numFormat === 'currency_vnd') {
+    return `${Math.round(num).toLocaleString('vi-VN')} ₫`;
+  }
+  if (numFormat === 'percent') {
+    const pct = Math.abs(num) <= 1 && num !== 0 ? num * 100 : num;
+    return `${pct.toFixed(1).replace(/\.0$/, '')}%`;
+  }
+  return evaluated;
 }
 
 /* --------------------------------------------------------------------------
-   Blank Document Factory
+   Rich Aesthetic Starter / Blank Document Factory
    -------------------------------------------------------------------------- */
 
 export function createBlankDocument(format: OfficeFormat, lang: Language): OfficeDocument {
@@ -187,35 +308,75 @@ export function createBlankDocument(format: OfficeFormat, lang: Language): Offic
   const id = `doc_${crypto.randomUUID().slice(0, 10)}`;
 
   if (format === 'pptx') {
+    const isVi = lang === 'vi';
+    const slides: SlideData[] = [
+      compileDraftToSlide(
+        {
+          layout: 'hero',
+          eyebrow: isVi ? 'KK STUDIO DECK' : 'KK STUDIO DECK',
+          title: isVi ? 'Tiêu đề Bài thuyết trình' : 'Presentation Title',
+          subtitle: isVi
+            ? 'Nhấp trực tiếp vào bất kỳ phần tử nào để kéo thả, đổi kích thước hoặc tùy chỉnh màu sắc như Canva.'
+            : 'Click any element on the canvas to drag, resize, restyle, or edit directly like Canva & PowerPoint.',
+          callout: isVi ? 'Chủ đề Obsidian · Bố cục 16:9 Chuẩn trình chiếu' : 'Obsidian Theme · Widescreen 16:9 Studio Canvas',
+          notes: isVi ? 'Slide mở đầu giới thiệu chủ đề chính.' : 'Opening cover slide introducing your topic.',
+        },
+        'obsidian',
+        0
+      ),
+      compileDraftToSlide(
+        {
+          layout: 'cards',
+          eyebrow: isVi ? 'TRỌNG TÂM 01' : 'OVERVIEW 01',
+          title: isVi ? 'Ba Trụ cột Chính' : 'Three Key Pillars',
+          subtitle: isVi ? 'Mỗi thẻ có thể di chuyển, đổi màu nền hoặc nhân bản tự do' : 'Each card can be moved, resized, recolored, or duplicated freely',
+          cards: isVi
+            ? [
+                { tag: '01', title: 'Ý tưởng rõ ràng', body: 'Trình bày thông điệp cốt lõi ngắn gọn và trực quan.' },
+                { tag: '02', title: 'Dữ liệu thuyết phục', body: 'Kết hợp con số nổi bật, biểu đồ tiến độ và thẻ KPI.' },
+                { tag: '03', title: 'Hành động cụ thể', body: 'Kết thúc bằng lộ trình thực hiện và mục tiêu đo được.' },
+              ]
+            : [
+                { tag: '01', title: 'Clear Narrative', body: 'Present core ideas cleanly with visual hierarchy.' },
+                { tag: '02', title: 'Evidence & Metrics', body: 'Pair key points with KPI cards and progress bars.' },
+                { tag: '03', title: 'Actionable Next Steps', body: 'Close with a concrete roadmap and measurable goals.' },
+              ],
+        },
+        'obsidian',
+        1
+      ),
+      compileDraftToSlide(
+        {
+          layout: 'metrics',
+          eyebrow: isVi ? 'SỐ LIỆU 02' : 'IMPACT 02',
+          title: isVi ? 'Kết quả Nổi bật' : 'Headline Highlights',
+          metrics: isVi
+            ? [
+                { value: '98%', label: 'Mức độ rõ ràng', note: 'Bố cục chuẩn thiết kế' },
+                { value: '3x', label: 'Nhanh hơn', note: 'Tạo và chỉnh sửa tức thì' },
+                { value: '100%', label: 'Xuất .pptx chuẩn', note: 'Mở trực tiếp trên PowerPoint' },
+              ]
+            : [
+                { value: '98%', label: 'Visual Clarity', note: 'Balanced widescreen grid' },
+                { value: '3x', label: 'Faster Creation', note: 'AI + Canva-style editing' },
+                { value: '100%', label: 'Native .pptx Export', note: 'Opens cleanly in PowerPoint' },
+              ],
+          bullets: isVi
+            ? ['Thử đổi chủ đề màu hoặc thêm thẻ, hình khối, hình ảnh ở thanh công cụ bên trái.']
+            : ['Try switching themes or inserting shapes, stat cards, and images from the left studio rail.'],
+        },
+        'obsidian',
+        2
+      ),
+    ];
+
     return {
       id,
-      title: lang === 'vi' ? 'Bài thuyết trình mới' : 'Untitled Presentation',
+      title: isVi ? 'Bài thuyết trình mới' : 'Untitled Presentation',
       format: 'pptx',
       source: 'blank',
       prompt: '',
-      slides: [
-        {
-          id: 'sl_1',
-          title: lang === 'vi' ? 'Tiêu đề bài thuyết trình' : 'Presentation Title',
-          subtitle: lang === 'vi' ? 'Phụ đề hoặc tên người trình bày' : 'Subtitle or presenter name',
-          bullets: [
-            lang === 'vi' ? 'Nhấp trực tiếp để chỉnh sửa nội dung' : 'Click directly to edit slide text',
-            lang === 'vi' ? 'Dùng thanh công cụ phía trên để thêm slide mới' : 'Use the toolbar above to add or reorder slides',
-          ],
-          theme: 'obsidian',
-        },
-        {
-          id: 'sl_2',
-          title: lang === 'vi' ? 'Nội dung chính' : 'Key Points',
-          subtitle: lang === 'vi' ? 'Mục 01' : 'Section 01',
-          bullets: [
-            lang === 'vi' ? 'Ý chính đầu tiên' : 'First key takeaway',
-            lang === 'vi' ? 'Ý chính thứ hai' : 'Second key takeaway',
-            lang === 'vi' ? 'Ý chính thứ ba' : 'Third key takeaway',
-          ],
-          theme: 'obsidian',
-        },
-      ],
+      slides,
       aiEditCount: 0,
       createdAt: now,
       updatedAt: now,
@@ -223,50 +384,171 @@ export function createBlankDocument(format: OfficeFormat, lang: Language): Offic
   }
 
   if (format === 'docx') {
+    const isVi = lang === 'vi';
+    const wordData: WordDocData = {
+      html: '',
+      theme: 'executive',
+      fontFamily: 'sans',
+      pageWidth: 'standard',
+      categoryBadge: isVi ? 'BÁO CÁO CHUYÊN NGHIỆP' : 'EXECUTIVE BRIEF',
+      docTitle: isVi ? 'Tiêu đề Tài liệu' : 'Document Title',
+      docSubtitle: isVi
+        ? 'Tóm tắt ngắn gọn mục tiêu tài liệu và đối tượng người đọc'
+        : 'Concise summary of the document purpose and key takeaways',
+      authorLine: isVi ? 'KK Studio · Tháng 12, 2026' : 'KK Studio · December 2026',
+      blocks: isVi
+        ? [
+            {
+              id: 'wb_1',
+              kind: 'callout',
+              calloutTone: 'accent',
+              label: 'Tóm tắt nhanh',
+              text: 'Nhấp trực tiếp vào từng khối để chỉnh sửa, đổi giao diện màu, chèn bảng dữ liệu, hình ảnh hoặc dùng AI Edit ở phía trên.',
+            },
+            { id: 'wb_2', kind: 'h1', text: '1. Tổng quan & Mục tiêu' },
+            {
+              id: 'wb_3',
+              kind: 'paragraph',
+              text: 'Trình soạn thảo Word Studio cho phép bạn xây dựng báo cáo, bài luận hoặc kế hoạch dự án có bố cục đẹp mắt và xuất ra tệp .docx hoàn chỉnh.',
+            },
+            {
+              id: 'wb_4',
+              kind: 'bullets',
+              items: [
+                'Cấu trúc tiêu đề phân cấp rõ ràng kèm khung nhấn mạnh',
+                'Bảng dữ liệu chỉnh sửa trực tiếp từng ô và tự động tạo kiểu khi xuất .docx',
+                'Chuyển đổi nhanh giữa 5 bộ phong cách thiết kế tài liệu',
+              ],
+            },
+            { id: 'wb_5', kind: 'h2', text: '2. Kế hoạch Thực hiện' },
+            {
+              id: 'wb_6',
+              kind: 'table',
+              rows: [
+                ['Giai đoạn', 'Hạng mục chính', 'Trạng thái'],
+                ['Tuần 1', 'Nghiên cứu & lập dàn ý', 'Hoàn thành'],
+                ['Tuần 2', 'Hoàn thiện nội dung & số liệu', 'Đang làm'],
+                ['Tuần 3', 'Rà soát & xuất bản .docx', 'Kế hoạch'],
+              ],
+            },
+          ]
+        : [
+            {
+              id: 'wb_1',
+              kind: 'callout',
+              calloutTone: 'accent',
+              label: 'Executive Summary',
+              text: 'Click any block to edit directly, switch document themes, add tables or images, or use the AI Edit bar above to rewrite sections.',
+            },
+            { id: 'wb_2', kind: 'h1', text: '1. Overview & Objectives' },
+            {
+              id: 'wb_3',
+              kind: 'paragraph',
+              text: 'Word Studio helps you craft publication-ready reports, study guides, and proposals with structured callouts, styled tables, and clean .docx export.',
+            },
+            {
+              id: 'wb_4',
+              kind: 'bullets',
+              items: [
+                'Clear typographic hierarchy with custom document accent themes',
+                'Inline editable data tables that export with styled headers and zebra rows',
+                'One-click insertion for callouts, pull quotes, checklists, and images',
+              ],
+            },
+            { id: 'wb_5', kind: 'h2', text: '2. Implementation Milestones' },
+            {
+              id: 'wb_6',
+              kind: 'table',
+              rows: [
+                ['Phase', 'Deliverable', 'Status'],
+                ['Week 1', 'Research & Outline', 'Done'],
+                ['Week 2', 'Drafting & Data Validation', 'In Progress'],
+                ['Week 3', 'Final Review & .docx Export', 'Planned'],
+              ],
+            },
+          ],
+    };
+    wordData.html = wordBlocksToHtml(wordData);
+
     return {
       id,
-      title: lang === 'vi' ? 'Tài liệu Word mới' : 'Untitled Document',
+      title: isVi ? 'Tài liệu Word mới' : 'Untitled Document',
       format: 'docx',
       source: 'blank',
       prompt: '',
-      word: {
-        html:
-          lang === 'vi'
-            ? '<h1>Tiêu đề tài liệu</h1><p>Bắt đầu nhập văn bản của bạn tại đây hoặc dùng khung <b>Sửa bằng AI</b> phía trên để chỉnh sửa nội dung tự động.</p><h2>Mục 1</h2><ul><li>Ghi chú đầu tiên</li><li>Ghi chú thứ hai</li></ul>'
-            : '<h1>Document Title</h1><p>Start typing directly on this page, or use the <b>AI Edit</b> bar above to refine and expand your document.</p><h2>Section 1</h2><ul><li>First key point</li><li>Second key point</li></ul>',
-      },
+      word: wordData,
       aiEditCount: 0,
       createdAt: now,
       updatedAt: now,
     };
   }
 
+  const isVi = lang === 'vi';
+  const rows = isVi
+    ? [
+        ['Hạng mục', 'Số lượng', 'Đơn giá', 'Thành tiền', 'Ghi chú'],
+        ['Thiết bị học tập', '2', '350000', '=B2*C2', 'Ưu tiên'],
+        ['Tài liệu & Sách', '4', '120000', '=B3*C3', 'Học kỳ mới'],
+        ['Phần mềm / Cloud', '1', '250000', '=B4*C4', 'Gói năm'],
+        ['Di chuyển & Ăn uống', '6', '95000', '=B5*C5', 'Dự kiến'],
+        ['Tổng cộng', '=SUM(B2:B5)', '=AVERAGE(C2:C5)', '=SUM(D2:D5)', 'Tự động tính'],
+      ]
+    : [
+        ['Category', 'Qty', 'Unit Cost', 'Subtotal', 'Notes'],
+        ['Study Gear', '2', '45', '=B2*C2', 'Priority'],
+        ['Books & Guides', '4', '18', '=B3*C3', 'Core reading'],
+        ['Cloud & Tools', '1', '36', '=B4*C4', 'Annual plan'],
+        ['Events & Labs', '3', '25', '=B5*C5', 'Estimated'],
+        ['Total', '=SUM(B2:B5)', '=AVERAGE(C2:C5)', '=SUM(D2:D5)', 'Auto-calculated'],
+      ];
+
+  const currencyFmt: CellNumFormat = isVi ? 'currency_vnd' : 'currency_usd';
+  const styles = buildDefaultRowStyles(rows, 5);
+  for (let r = 1; r <= 5; r++) {
+    styles[`${r}:2`] = { ...(styles[`${r}:2`] || {}), numFormat: currencyFmt, align: 'right' };
+    styles[`${r}:3`] = { ...(styles[`${r}:3`] || {}), numFormat: currencyFmt, align: 'right' };
+    styles[`${r}:1`] = { ...(styles[`${r}:1`] || {}), numFormat: 'number', align: 'right' };
+  }
+
+  const mainTab: SheetTab = {
+    id: 'tab_main',
+    name: isVi ? 'Ngân sách' : 'Budget',
+    rows,
+    styles,
+    kpis: isVi
+      ? [
+          { label: 'Tổng ngân sách', formula: '=SUM(D2:D5)', format: 'currency_vnd' },
+          { label: 'Tổng số lượng', formula: '=SUM(B2:B5)', format: 'number' },
+          { label: 'Chi phí cao nhất', formula: '=MAX(D2:D5)', format: 'currency_vnd' },
+        ]
+      : [
+          { label: 'Total Budget', formula: '=SUM(D2:D5)', format: 'currency_usd' },
+          { label: 'Total Units', formula: '=SUM(B2:B5)', format: 'number' },
+          { label: 'Highest Line Item', formula: '=MAX(D2:D5)', format: 'currency_usd' },
+        ],
+    chartTitle: isVi ? 'Phân bổ chi phí theo hạng mục' : 'Cost Breakdown by Category',
+    chartLabelCol: 0,
+    chartValueCol: 3,
+  };
+
   return {
     id,
-    title: lang === 'vi' ? 'Bảng tính mới' : 'Untitled Spreadsheet',
+    title: isVi ? 'Bảng tính mới' : 'Untitled Spreadsheet',
     format: 'xlsx',
     source: 'blank',
     prompt: '',
     sheet: {
-      sheetName: 'Sheet1',
-      rows:
-        lang === 'vi'
-          ? [
-              ['Hạng mục', 'Số lượng', 'Đơn giá', 'Thành tiền'],
-              ['Mục A', '2', '150000', '=B2*C2'],
-              ['Mục B', '3', '85000', '=B3*C3'],
-              ['Mục C', '1', '220000', '=B4*C4'],
-              ['Tổng cộng', '=SUM(B2:B4)', '', '=SUM(D2:D4)'],
-              ['', '', '', ''],
-            ]
-          : [
-              ['Item', 'Qty', 'Unit Price', 'Total'],
-              ['Item A', '2', '25', '=B2*C2'],
-              ['Item B', '4', '15', '=B3*C3'],
-              ['Item C', '1', '60', '=B4*C4'],
-              ['Total', '=SUM(B2:B4)', '', '=SUM(D2:D4)'],
-              ['', '', '', ''],
-            ],
+      sheetName: mainTab.name,
+      subtitle: isVi ? 'Bảng tính có công thức tự động & biểu đồ trực quan' : 'Formula-powered tracker with live KPI cards & chart',
+      theme: 'emerald',
+      rows,
+      styles,
+      kpis: mainTab.kpis,
+      tabs: [mainTab],
+      activeTabId: mainTab.id,
+      chartTitle: mainTab.chartTitle,
+      chartLabelCol: 0,
+      chartValueCol: 3,
     },
     aiEditCount: 0,
     createdAt: now,
@@ -351,13 +633,18 @@ export async function parseUploadedOfficeFile(file: File, lang: Language): Promi
         }
       }
 
-      slides.push({
-        id: `up_sl_${i + 1}`,
-        title: title || `Slide ${i + 1}`,
-        subtitle,
-        bullets: bullets.length > 0 ? bullets : [lang === 'vi' ? '(Trống)' : '(Empty slide)'],
-        theme: 'paper',
-      });
+      const compiled = compileDraftToSlide(
+        {
+          layout: i === 0 ? 'hero' : 'content',
+          eyebrow: `SLIDE ${String(i + 1).padStart(2, '0')}`,
+          title: title || `Slide ${i + 1}`,
+          subtitle,
+          bullets: bullets.length > 0 ? bullets : [lang === 'vi' ? '(Trống)' : '(Empty slide)'],
+        },
+        'editorial',
+        i
+      );
+      slides.push({ ...compiled, id: `up_sl_${i + 1}` });
     }
 
     return {
@@ -369,7 +656,7 @@ export async function parseUploadedOfficeFile(file: File, lang: Language): Promi
       slides:
         slides.length > 0
           ? slides
-          : [{ id: 'up_sl_1', title: baseTitle, subtitle: '', bullets: ['Slide 1'], theme: 'paper' }],
+          : [compileDraftToSlide({ layout: 'hero', title: baseTitle, subtitle: '', bullets: ['Slide 1'] }, 'editorial', 0)],
       aiEditCount: 0,
       createdAt: now,
       updatedAt: now,
@@ -380,13 +667,14 @@ export async function parseUploadedOfficeFile(file: File, lang: Language): Promi
     const mammoth = await import('mammoth/mammoth.browser').catch(() => import('mammoth'));
     const result = await mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() });
     const html = sanitizeHtmlBasic(result.value || `<h1>${baseTitle}</h1><p></p>`);
+    const structured = ensureWordBlocks({ html }, baseTitle);
     return {
       id,
       title: baseTitle,
       format: 'docx',
       source: 'uploaded',
       prompt: `Uploaded ${file.name}`,
-      word: { html },
+      word: structured,
       aiEditCount: 0,
       createdAt: now,
       updatedAt: now,
@@ -396,37 +684,53 @@ export async function parseUploadedOfficeFile(file: File, lang: Language): Promi
   if (lower.endsWith('.xlsx') || lower.endsWith('.xls') || lower.endsWith('.csv')) {
     const XLSX = await import('xlsx');
     const wb = XLSX.read(await file.arrayBuffer(), { type: 'array', cellFormula: true });
-    const sheetName = wb.SheetNames[0] || 'Sheet1';
-    const ws = wb.Sheets[sheetName];
-    const ref = ws['!ref'];
-    let rows: string[][] = [];
+    const tabs: SheetTab[] = wb.SheetNames.slice(0, 6).map((sheetName, idx) => {
+      const ws = wb.Sheets[sheetName];
+      const ref = ws['!ref'];
+      let rows: string[][] = [];
 
-    if (ref) {
-      const range = XLSX.utils.decode_range(ref);
-      const maxR = Math.min(range.e.r, 80);
-      const maxC = Math.min(range.e.c, 20);
-      for (let r = range.s.r; r <= maxR; r++) {
-        const rowVals: string[] = [];
-        for (let c = range.s.c; c <= maxC; c++) {
-          const addr = XLSX.utils.encode_cell({ r, c });
-          const cell = ws[addr];
-          if (!cell) rowVals.push('');
-          else if (cell.f) rowVals.push(`=${cell.f}`);
-          else rowVals.push(String(cell.v ?? ''));
+      if (ref) {
+        const range = XLSX.utils.decode_range(ref);
+        const maxR = Math.min(range.e.r, 80);
+        const maxC = Math.min(range.e.c, 20);
+        for (let r = range.s.r; r <= maxR; r++) {
+          const rowVals: string[] = [];
+          for (let c = range.s.c; c <= maxC; c++) {
+            const addr = XLSX.utils.encode_cell({ r, c });
+            const cell = ws[addr];
+            if (!cell) rowVals.push('');
+            else if (cell.f) rowVals.push(`=${cell.f}`);
+            else rowVals.push(String(cell.v ?? ''));
+          }
+          rows.push(rowVals);
         }
-        rows.push(rowVals);
       }
-    }
 
-    if (rows.length === 0) {
-      rows = [
-        ['Column A', 'Column B', 'Column C'],
-        ['', '', ''],
-        ['', '', ''],
-      ];
-    }
+      if (rows.length === 0) {
+        rows = [
+          ['Column A', 'Column B', 'Column C'],
+          ['', '', ''],
+        ];
+      }
 
-    const sheet: SheetData = { sheetName, rows };
+      return {
+        id: `tab_up_${idx + 1}`,
+        name: sheetName || `Sheet${idx + 1}`,
+        rows,
+        styles: buildDefaultRowStyles(rows),
+      };
+    });
+
+    const first = tabs[0];
+    const sheet: SheetData = {
+      sheetName: first.name,
+      rows: first.rows,
+      styles: first.styles,
+      theme: 'emerald',
+      tabs,
+      activeTabId: first.id,
+    };
+
     return {
       id,
       title: baseTitle,
@@ -448,82 +752,303 @@ export async function parseUploadedOfficeFile(file: File, lang: Language): Promi
 }
 
 /* --------------------------------------------------------------------------
-   Export Generators (.pptx, .docx, .xlsx)
+   High-Fidelity Designer Export Generators (.pptx, .docx, .xlsx)
    -------------------------------------------------------------------------- */
+
+function fontFamilyForPptx(font?: 'sans' | 'serif' | 'mono'): string {
+  if (font === 'serif') return 'Georgia';
+  if (font === 'mono') return 'Courier New';
+  return 'Calibri';
+}
+
+function dataUrlToUint8Array(dataUrl: string): Uint8Array | null {
+  try {
+    const base64 = dataUrl.split(',')[1];
+    if (!base64) return null;
+    const bin = atob(base64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
 
 export async function exportOfficeDocument(doc: OfficeDocument): Promise<void> {
   if (doc.format === 'pptx') {
     const PptxGenJSMod = await import('pptxgenjs');
     const PptxGenJS = PptxGenJSMod.default || PptxGenJSMod;
     const pptx = new PptxGenJS();
-    pptx.layout = 'LAYOUT_16x9';
+    pptx.layout = 'LAYOUT_16x9'; // 13.333" x 7.5"
     pptx.author = 'KK Studio';
     pptx.title = doc.title;
 
-    const paletteMap = {
-      obsidian: { bg: '12151C', title: 'F4F6FA', sub: 'A6B0C2', body: 'D5DCE8', bar: 'E66B43' },
-      paper: { bg: 'FCFBF8', title: '141821', sub: '556072', body: '28303D', bar: 'D24B22' },
-      slate: { bg: '1A2432', title: 'F2F6FC', sub: '9BB2CE', body: 'D5E0EE', bar: '4D8EF7' },
-      sand: { bg: 'F4EFE6', title: '1F1B16', sub: '6C6155', body: '3A3229', bar: 'B47632' },
-    } as const;
+    const SLIDE_W = 13.333;
+    const SLIDE_H = 7.5;
+    const rawSlides = doc.slides || [];
 
-    for (const sl of doc.slides || []) {
-      const pal = paletteMap[sl.theme || 'obsidian'] || paletteMap.obsidian;
+    rawSlides.forEach((rawSl, slIdx) => {
+      const sl = ensureSlideElements(rawSl, slIdx);
+      const pal = getSlidePalette(sl.theme, sl.accentColor, sl.bgColor);
       const slide = pptx.addSlide();
-      slide.background = { color: pal.bg };
+      slide.background = { color: hexNoHash(pal.bg, '0E1117') };
 
-      slide.addShape(pptx.ShapeType.rect, {
-        x: 0.65,
-        y: 0.52,
-        w: 0.9,
-        h: 0.07,
-        fill: { color: pal.bar },
-      });
+      const sortedEls = [...(sl.elements || [])].sort((a, b) => (a.zIndex ?? 1) - (b.zIndex ?? 1));
 
-      slide.addText(sl.title || 'Slide', {
-        x: 0.65,
-        y: 0.78,
-        w: 11.9,
-        h: 0.9,
-        fontSize: 28,
-        bold: true,
-        color: pal.title,
-        fontFace: 'Arial',
-      });
+      for (const el of sortedEls) {
+        const x = Number(((el.x / 100) * SLIDE_W).toFixed(2));
+        const y = Number(((el.y / 100) * SLIDE_H).toFixed(2));
+        const w = Math.max(0.2, Number(((el.w / 100) * SLIDE_W).toFixed(2)));
+        const h = Math.max(0.08, Number(((el.h / 100) * SLIDE_H).toFixed(2)));
+        const fontFace = fontFamilyForPptx(el.fontFamily || pal.font);
+        const align = el.align || 'left';
+        const transparency = typeof el.opacity === 'number' ? Math.round((1 - Math.min(1, Math.max(0.05, el.opacity))) * 100) : 0;
 
-      if (sl.subtitle?.trim()) {
-        slide.addText(sl.subtitle, {
-          x: 0.65,
-          y: 1.65,
-          w: 11.8,
-          h: 0.48,
-          fontSize: 14,
-          color: pal.sub,
-          fontFace: 'Arial',
-        });
+        if (el.kind === 'shape') {
+          const shapeColor = hexNoHash(el.bgColor || pal.accent, 'E67A45');
+          const st =
+            el.shapeType === 'circle'
+              ? pptx.ShapeType.ellipse
+              : el.shapeType === 'rounded'
+              ? pptx.ShapeType.roundRect
+              : pptx.ShapeType.rect;
+          slide.addShape(st, {
+            x,
+            y,
+            w,
+            h: el.shapeType === 'line' ? Math.max(0.03, h) : h,
+            fill: { color: shapeColor, transparency },
+            line: { color: shapeColor, transparency: 100 },
+          });
+        } else if (el.kind === 'badge') {
+          const badgeAccent = hexNoHash(el.textColor || pal.accent, 'E67A45');
+          slide.addShape(pptx.ShapeType.roundRect, {
+            x,
+            y,
+            w,
+            h,
+            rectRadius: 0.45,
+            fill: { color: badgeAccent, transparency: 84 },
+            line: { color: badgeAccent, pt: 0.75, transparency: 35 },
+          });
+          slide.addText((el.text || '').toUpperCase(), {
+            x,
+            y,
+            w,
+            h,
+            fontSize: Math.max(9, Math.min(14, el.fontSize || 10)),
+            bold: true,
+            color: badgeAccent,
+            align: 'center',
+            valign: 'middle',
+            fontFace,
+            margin: 2,
+          });
+        } else if (el.kind === 'heading' || el.kind === 'text') {
+          slide.addText(el.text || '', {
+            x,
+            y,
+            w,
+            h,
+            fontSize: el.fontSize || (el.kind === 'heading' ? 28 : 15),
+            bold: el.kind === 'heading' ? el.fontWeight !== 'normal' : el.fontWeight === 'bold',
+            italic: Boolean(el.italic),
+            underline: el.underline ? { style: 'sng' } : undefined,
+            color: hexNoHash(el.textColor, hexNoHash(pal.text, 'F5F7FB')),
+            align,
+            valign: 'top',
+            fontFace,
+            margin: 2,
+          });
+        } else if (el.kind === 'bullets') {
+          const items = (el.bullets || [])
+            .map((b) => b.trim())
+            .filter(Boolean)
+            .map((text) => ({
+              text,
+              options: {
+                bullet: { code: '2022', color: hexNoHash(el.accentColor || pal.accent, 'E67A45') },
+                breakLine: true,
+                paraSpaceAfter: 9,
+              },
+            }));
+          if (items.length > 0) {
+            slide.addText(items, {
+              x,
+              y,
+              w,
+              h,
+              fontSize: el.fontSize || 14,
+              bold: el.fontWeight === 'bold',
+              italic: Boolean(el.italic),
+              color: hexNoHash(el.textColor, hexNoHash(pal.text, 'F5F7FB')),
+              align,
+              valign: 'top',
+              fontFace,
+            });
+          }
+        } else if (el.kind === 'card') {
+          const fillHex = hexNoHash(el.bgColor || pal.surface, '19202C');
+          const accentHex = hexNoHash(el.accentColor || pal.accent, 'E67A45');
+          const textHex = hexNoHash(el.textColor || pal.text, 'F5F7FB');
+          slide.addShape(pptx.ShapeType.roundRect, {
+            x,
+            y,
+            w,
+            h,
+            rectRadius: 0.14,
+            fill: { color: fillHex },
+            line: { color: accentHex, pt: 0.75, transparency: 55 },
+          });
+          // Accent top strip inside card
+          slide.addShape(pptx.ShapeType.rect, {
+            x: x + 0.18,
+            y: y + 0.16,
+            w: Math.min(0.65, w * 0.25),
+            h: 0.05,
+            fill: { color: accentHex },
+            line: { color: accentHex, transparency: 100 },
+          });
+          const cardRuns: Array<{ text: string; options: Record<string, unknown> }> = [];
+          if (el.value?.trim()) {
+            cardRuns.push({
+              text: `${el.value.trim()}\n`,
+              options: { fontSize: 10, bold: true, color: accentHex, breakLine: false },
+            });
+          }
+          if (el.label?.trim()) {
+            cardRuns.push({
+              text: `${el.label.trim()}\n`,
+              options: { fontSize: Math.min(18, (el.fontSize || 13) + 3), bold: true, color: textHex, paraSpaceAfter: 5 },
+            });
+          }
+          if (el.text?.trim()) {
+            cardRuns.push({
+              text: el.text.trim(),
+              options: { fontSize: Math.max(10, el.fontSize || 12), color: hexNoHash(pal.muted, '9AA6BC') },
+            });
+          }
+          if (cardRuns.length > 0) {
+            slide.addText(cardRuns, {
+              x: x + 0.18,
+              y: y + 0.3,
+              w: Math.max(0.4, w - 0.36),
+              h: Math.max(0.3, h - 0.4),
+              valign: 'top',
+              fontFace,
+              margin: 2,
+            });
+          }
+        } else if (el.kind === 'metric') {
+          const fillHex = hexNoHash(el.bgColor || pal.surface, '19202C');
+          const accentHex = hexNoHash(el.accentColor || pal.accent, 'E67A45');
+          const textHex = hexNoHash(el.textColor || pal.text, 'F5F7FB');
+          slide.addShape(pptx.ShapeType.roundRect, {
+            x,
+            y,
+            w,
+            h,
+            rectRadius: 0.16,
+            fill: { color: fillHex },
+            line: { color: accentHex, pt: 1, transparency: 45 },
+          });
+          slide.addText(
+            [
+              {
+                text: `${el.value || '0'}\n`,
+                options: { fontSize: Math.max(24, el.fontSize || 30), bold: true, color: accentHex, paraSpaceAfter: 4 },
+              },
+              {
+                text: `${el.label || ''}${el.text ? '\n' : ''}`,
+                options: { fontSize: 13, bold: true, color: textHex, paraSpaceAfter: 2 },
+              },
+              ...(el.text
+                ? [{ text: el.text, options: { fontSize: 11, color: hexNoHash(pal.muted, '9AA6BC') } }]
+                : []),
+            ],
+            {
+              x: x + 0.2,
+              y: y + 0.18,
+              w: Math.max(0.4, w - 0.4),
+              h: Math.max(0.4, h - 0.3),
+              valign: 'middle',
+              align: el.align || 'left',
+              fontFace,
+            }
+          );
+        } else if (el.kind === 'progress') {
+          const fillHex = hexNoHash(el.bgColor || pal.surface, '19202C');
+          const accentHex = hexNoHash(el.accentColor || pal.accent, 'E67A45');
+          const textHex = hexNoHash(el.textColor || pal.text, 'F5F7FB');
+          const pct = Math.max(0, Math.min(100, Number(el.value) || 65));
+          slide.addShape(pptx.ShapeType.roundRect, {
+            x,
+            y,
+            w,
+            h,
+            rectRadius: 0.14,
+            fill: { color: fillHex },
+            line: { color: accentHex, pt: 0.5, transparency: 65 },
+          });
+          slide.addText(`${el.label || 'Progress'} — ${pct}%`, {
+            x: x + 0.18,
+            y: y + 0.12,
+            w: Math.max(0.4, w - 0.36),
+            h: 0.36,
+            fontSize: 12,
+            bold: true,
+            color: textHex,
+            fontFace,
+          });
+          const trackW = Math.max(0.4, w - 0.36);
+          slide.addShape(pptx.ShapeType.roundRect, {
+            x: x + 0.18,
+            y: y + h - 0.36,
+            w: trackW,
+            h: 0.16,
+            rectRadius: 0.5,
+            fill: { color: hexNoHash(pal.bg, '0E1117') },
+          });
+          slide.addShape(pptx.ShapeType.roundRect, {
+            x: x + 0.18,
+            y: y + h - 0.36,
+            w: Math.max(0.16, (trackW * pct) / 100),
+            h: 0.16,
+            rectRadius: 0.5,
+            fill: { color: accentHex },
+          });
+        } else if (el.kind === 'image' && el.imageUrl) {
+          try {
+            slide.addImage({
+              data: el.imageUrl,
+              x,
+              y,
+              w,
+              h,
+              sizing: { type: 'contain', w, h },
+            });
+          } catch {
+            // Skip broken external image gracefully
+          }
+        }
       }
 
-      const bulletItems = (sl.bullets || [])
-        .map((b) => b.trim())
-        .filter(Boolean)
-        .map((text) => ({
-          text,
-          options: { bullet: true, breakLine: true, paraSpaceAfter: 10 },
-        }));
+      // Clean subtle slide counter footer
+      slide.addText(`${slIdx + 1} / ${rawSlides.length}`, {
+        x: SLIDE_W - 1.2,
+        y: SLIDE_H - 0.42,
+        w: 0.85,
+        h: 0.28,
+        fontSize: 9,
+        color: hexNoHash(pal.muted, '9AA6BC'),
+        align: 'right',
+        fontFace: 'Calibri',
+      });
 
-      if (bulletItems.length > 0) {
-        slide.addText(bulletItems, {
-          x: 0.72,
-          y: sl.subtitle?.trim() ? 2.3 : 1.95,
-          w: 11.6,
-          h: 4.5,
-          fontSize: 16,
-          color: pal.body,
-          valign: 'top',
-          fontFace: 'Arial',
-        });
+      if (sl.notes?.trim()) {
+        slide.addNotes(sl.notes.trim());
       }
-    }
+    });
 
     await pptx.writeFile({ fileName: `${safeSlug(doc.title)}.pptx` });
     return;
@@ -531,152 +1056,397 @@ export async function exportOfficeDocument(doc: OfficeDocument): Promise<void> {
 
   if (doc.format === 'docx') {
     const docx = await import('docx');
-    const { AlignmentType, Document, HeadingLevel, Packer, Paragraph, TextRun } = docx;
+    const {
+      AlignmentType,
+      BorderStyle,
+      Document,
+      HeadingLevel,
+      ImageRun,
+      Packer,
+      Paragraph,
+      ShadingType,
+      Table,
+      TableCell,
+      TableRow,
+      TextRun,
+      WidthType,
+    } = docx;
 
-    const parser = new DOMParser();
-    const parsed = parser.parseFromString(doc.word?.html || '<p></p>', 'text/html');
-    const paragraphs: InstanceType<typeof Paragraph>[] = [];
+    const wordData = ensureWordBlocks(doc.word, doc.title);
+    const pal = WORD_PALETTES[wordData.theme || 'executive'];
+    const accentHex = hexNoHash(wordData.accentColor || pal.accent, '2359B8');
+    const tintHex = hexNoHash(pal.tint, 'EFF5FF');
+    const headingHex = hexNoHash(pal.headingColor, '0F1B33');
+    const fontName =
+      wordData.fontFamily === 'serif'
+        ? 'Georgia'
+        : wordData.fontFamily === 'mono'
+        ? 'Consolas'
+        : 'Calibri';
 
-    const collectRuns = (
-      node: Node,
-      marks: { bold?: boolean; italics?: boolean; underline?: boolean } = {}
-    ): InstanceType<typeof TextRun>[] => {
-      if (node.nodeType === Node.TEXT_NODE) {
-        const text = node.textContent || '';
-        if (!text) return [];
-        return [
+    const mapAlign = (a?: 'left' | 'center' | 'right') =>
+      a === 'center' ? AlignmentType.CENTER : a === 'right' ? AlignmentType.RIGHT : AlignmentType.LEFT;
+
+    const children: Array<InstanceType<typeof Paragraph> | InstanceType<typeof Table>> = [];
+
+    // Styled Publication Cover Header
+    if (wordData.categoryBadge?.trim()) {
+      children.push(
+        new Paragraph({
+          children: [
+            new TextRun({
+              text: wordData.categoryBadge.trim().toUpperCase(),
+              bold: true,
+              size: 18,
+              color: accentHex,
+              font: fontName,
+            }),
+          ],
+          spacing: { after: 80 },
+        })
+      );
+    }
+
+    children.push(
+      new Paragraph({
+        children: [
           new TextRun({
-            text,
-            bold: marks.bold,
-            italics: marks.italics,
-            underline: marks.underline ? {} : undefined,
-            size: 24,
+            text: wordData.docTitle || doc.title,
+            bold: true,
+            size: 48,
+            color: headingHex,
+            font: fontName,
           }),
-        ];
-      }
-      if (node.nodeType !== Node.ELEMENT_NODE) return [];
-      const el = node as HTMLElement;
-      const tag = el.tagName.toLowerCase();
-      if (tag === 'br') return [new TextRun({ break: 1 })];
-      const nextMarks = {
-        bold: marks.bold || tag === 'b' || tag === 'strong',
-        italics: marks.italics || tag === 'i' || tag === 'em',
-        underline: marks.underline || tag === 'u',
-      };
-      return Array.from(el.childNodes).flatMap((child) => collectRuns(child, nextMarks));
-    };
+        ],
+        spacing: { after: 120 },
+      })
+    );
 
-    const getAlignment = (el: HTMLElement) => {
-      const align = el.style?.textAlign?.toLowerCase();
-      if (align === 'center') return AlignmentType.CENTER;
-      if (align === 'right') return AlignmentType.RIGHT;
-      return AlignmentType.LEFT;
-    };
+    if (wordData.docSubtitle?.trim()) {
+      children.push(
+        new Paragraph({
+          children: [
+            new TextRun({
+              text: wordData.docSubtitle.trim(),
+              size: 24,
+              color: '556070',
+              italics: true,
+              font: fontName,
+            }),
+          ],
+          spacing: { after: 140 },
+        })
+      );
+    }
 
-    const walkBlocks = (parent: HTMLElement) => {
-      for (const child of Array.from(parent.childNodes)) {
-        if (child.nodeType === Node.TEXT_NODE) {
-          const txt = child.textContent?.trim();
-          if (txt) {
-            paragraphs.push(new Paragraph({ children: [new TextRun({ text: txt, size: 24 })], spacing: { after: 140 } }));
-          }
-          continue;
-        }
-        if (child.nodeType !== Node.ELEMENT_NODE) continue;
-        const el = child as HTMLElement;
-        const tag = el.tagName.toLowerCase();
+    children.push(
+      new Paragraph({
+        children: [
+          new TextRun({
+            text: wordData.authorLine?.trim() || 'KK Studio',
+            size: 19,
+            color: '6B7280',
+            font: fontName,
+          }),
+        ],
+        border: {
+          bottom: { color: accentHex, style: BorderStyle.SINGLE, size: 12, space: 8 },
+        },
+        spacing: { after: 280 },
+      })
+    );
 
-        if (tag === 'h1' || tag === 'h2' || tag === 'h3') {
-          const level =
-            tag === 'h1'
-              ? HeadingLevel.HEADING_1
-              : tag === 'h2'
-              ? HeadingLevel.HEADING_2
-              : HeadingLevel.HEADING_3;
-          paragraphs.push(
-            new Paragraph({
-              text: el.textContent?.trim() || '',
-              heading: level,
-              alignment: getAlignment(el),
-              spacing: { before: 240, after: 120 },
-            })
-          );
-        } else if (tag === 'ul' || tag === 'ol') {
-          const items = Array.from(el.querySelectorAll(':scope > li'));
-          items.forEach((li, idx) => {
-            const runs = collectRuns(li);
-            if (tag === 'ul') {
-              paragraphs.push(
-                new Paragraph({
-                  children: runs.length > 0 ? runs : [new TextRun({ text: li.textContent || '', size: 24 })],
-                  bullet: { level: 0 },
-                  spacing: { after: 80 },
-                })
-              );
-            } else {
-              paragraphs.push(
-                new Paragraph({
-                  children: [
-                    new TextRun({ text: `${idx + 1}. `, bold: true, size: 24 }),
-                    ...(runs.length > 0 ? runs : [new TextRun({ text: li.textContent || '', size: 24 })]),
-                  ],
-                  spacing: { after: 80 },
-                })
-              );
-            }
-          });
-        } else {
-          const runs = collectRuns(el);
-          if (runs.length > 0) {
-            paragraphs.push(
+    for (const block of wordData.blocks || []) {
+      if (block.kind === 'h1') {
+        children.push(
+          new Paragraph({
+            heading: HeadingLevel.HEADING_1,
+            alignment: mapAlign(block.align),
+            children: [
+              new TextRun({
+                text: block.text || '',
+                bold: true,
+                size: 32,
+                color: accentHex,
+                font: fontName,
+              }),
+            ],
+            spacing: { before: 280, after: 120 },
+          })
+        );
+      } else if (block.kind === 'h2') {
+        children.push(
+          new Paragraph({
+            heading: HeadingLevel.HEADING_2,
+            alignment: mapAlign(block.align),
+            children: [
+              new TextRun({
+                text: block.text || '',
+                bold: true,
+                size: 26,
+                color: headingHex,
+                font: fontName,
+              }),
+            ],
+            spacing: { before: 220, after: 100 },
+          })
+        );
+      } else if (block.kind === 'paragraph') {
+        children.push(
+          new Paragraph({
+            alignment: mapAlign(block.align),
+            children: [
+              new TextRun({
+                text: block.text || '',
+                bold: Boolean(block.bold),
+                italics: Boolean(block.italic),
+                size: 22,
+                color: hexNoHash(block.textColor, '1F2937'),
+                font: fontName,
+              }),
+            ],
+            spacing: { after: 150, line: 310 },
+          })
+        );
+      } else if (block.kind === 'callout') {
+        const toneColor =
+          block.calloutTone === 'warn'
+            ? 'C48412'
+            : block.calloutTone === 'tip'
+            ? '1E7E4E'
+            : block.calloutTone === 'info'
+            ? '2563EB'
+            : accentHex;
+        const boxFill =
+          block.calloutTone === 'warn'
+            ? 'FEF9EC'
+            : block.calloutTone === 'tip'
+            ? 'ECFDF3'
+            : block.calloutTone === 'info'
+            ? 'EFF6FF'
+            : tintHex;
+
+        children.push(
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            rows: [
+              new TableRow({
+                children: [
+                  new TableCell({
+                    shading: { type: ShadingType.CLEAR, fill: boxFill, color: 'auto' },
+                    borders: {
+                      left: { style: BorderStyle.SINGLE, size: 24, color: toneColor },
+                      top: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+                      right: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+                      bottom: { style: BorderStyle.NONE, size: 0, color: 'FFFFFF' },
+                    },
+                    margins: { top: 140, bottom: 140, left: 200, right: 180 },
+                    children: [
+                      ...(block.label?.trim()
+                        ? [
+                            new Paragraph({
+                              children: [
+                                new TextRun({
+                                  text: block.label.trim().toUpperCase(),
+                                  bold: true,
+                                  size: 19,
+                                  color: toneColor,
+                                  font: fontName,
+                                }),
+                              ],
+                              spacing: { after: 60 },
+                            }),
+                          ]
+                        : []),
+                      new Paragraph({
+                        children: [
+                          new TextRun({
+                            text: block.text || '',
+                            size: 21,
+                            color: '1F2937',
+                            font: fontName,
+                          }),
+                        ],
+                      }),
+                    ],
+                  }),
+                ],
+              }),
+            ],
+          }),
+          new Paragraph({ text: '', spacing: { after: 140 } })
+        );
+      } else if (block.kind === 'quote') {
+        children.push(
+          new Paragraph({
+            indent: { left: 360 },
+            border: {
+              left: { color: accentHex, style: BorderStyle.SINGLE, size: 18, space: 12 },
+            },
+            children: [
+              new TextRun({
+                text: `“${block.text || ''}”`,
+                italics: true,
+                size: 23,
+                color: '374151',
+                font: 'Georgia',
+              }),
+              ...(block.label?.trim()
+                ? [
+                    new TextRun({
+                      text: `\n— ${block.label.trim()}`,
+                      size: 19,
+                      color: '6B7280',
+                      font: fontName,
+                    }),
+                  ]
+                : []),
+            ],
+            spacing: { before: 140, after: 180 },
+          })
+        );
+      } else if (block.kind === 'bullets' || block.kind === 'numbered') {
+        (block.items || []).forEach((item, idx) => {
+          if (block.kind === 'bullets') {
+            children.push(
               new Paragraph({
-                children: runs,
-                alignment: getAlignment(el),
-                spacing: { after: 140 },
+                bullet: { level: 0 },
+                children: [new TextRun({ text: item, size: 22, color: '1F2937', font: fontName })],
+                spacing: { after: 80 },
+              })
+            );
+          } else {
+            children.push(
+              new Paragraph({
+                children: [
+                  new TextRun({ text: `${idx + 1}. `, bold: true, size: 22, color: accentHex, font: fontName }),
+                  new TextRun({ text: item, size: 22, color: '1F2937', font: fontName }),
+                ],
+                spacing: { after: 80 },
               })
             );
           }
+        });
+        children.push(new Paragraph({ text: '', spacing: { after: 80 } }));
+      } else if (block.kind === 'table' && block.rows && block.rows.length > 0) {
+        const tableRows = block.rows.map(
+          (row, rIdx) =>
+            new TableRow({
+              tableHeader: rIdx === 0,
+              children: row.map(
+                (cellText) =>
+                  new TableCell({
+                    shading:
+                      rIdx === 0
+                        ? { type: ShadingType.CLEAR, fill: accentHex, color: 'auto' }
+                        : rIdx % 2 === 0
+                        ? { type: ShadingType.CLEAR, fill: tintHex, color: 'auto' }
+                        : undefined,
+                    margins: { top: 100, bottom: 100, left: 140, right: 140 },
+                    borders: {
+                      top: { style: BorderStyle.SINGLE, size: 4, color: 'DCE2EB' },
+                      bottom: { style: BorderStyle.SINGLE, size: 4, color: 'DCE2EB' },
+                      left: { style: BorderStyle.SINGLE, size: 4, color: 'DCE2EB' },
+                      right: { style: BorderStyle.SINGLE, size: 4, color: 'DCE2EB' },
+                    },
+                    children: [
+                      new Paragraph({
+                        children: [
+                          new TextRun({
+                            text: cellText || '',
+                            bold: rIdx === 0,
+                            size: 20,
+                            color: rIdx === 0 ? 'FFFFFF' : '1F2937',
+                            font: fontName,
+                          }),
+                        ],
+                      }),
+                    ],
+                  })
+              ),
+            })
+        );
+
+        children.push(
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            rows: tableRows,
+          }),
+          new Paragraph({ text: '', spacing: { after: 160 } })
+        );
+      } else if (block.kind === 'divider') {
+        children.push(
+          new Paragraph({
+            border: { bottom: { color: 'D1D5DB', style: BorderStyle.SINGLE, size: 6, space: 4 } },
+            spacing: { before: 120, after: 180 },
+          })
+        );
+      } else if (block.kind === 'image' && block.imageUrl?.startsWith('data:image/')) {
+        const bytes = dataUrlToUint8Array(block.imageUrl);
+        if (bytes) {
+          const imgType = block.imageUrl.includes('image/png') ? 'png' : 'jpg';
+          children.push(
+            new Paragraph({
+              alignment: AlignmentType.CENTER,
+              children: [
+                new ImageRun({
+                  data: bytes,
+                  transformation: { width: 460, height: 280 },
+                  type: imgType,
+                }),
+              ],
+              spacing: { before: 120, after: 160 },
+            })
+          );
         }
       }
-    };
-
-    walkBlocks(parsed.body);
-    if (paragraphs.length === 0) {
-      paragraphs.push(new Paragraph({ text: doc.title }));
     }
 
     const fileDoc = new Document({
       creator: 'KK Studio',
       title: doc.title,
-      sections: [{ children: paragraphs }],
+      sections: [{ children }],
     });
     const blob = await Packer.toBlob(fileDoc);
     triggerDownload(blob, `${safeSlug(doc.title)}.docx`);
     return;
   }
 
-  // XLSX Export with real Excel formulas preserved
+  // Multi-Sheet XLSX Export with real Excel formulas & column widths preserved
   const XLSX = await import('xlsx');
-  const rows = doc.sheet?.rows || [['']];
-  const aoa = rows.map((row) =>
-    row.map((val) => {
-      const trimmed = (val ?? '').trim();
-      if (trimmed.startsWith('=')) {
-        return { t: 'n', f: trimmed.slice(1) };
-      }
-      if (trimmed !== '' && !Number.isNaN(Number(trimmed))) {
-        return Number(trimmed);
-      }
-      return val ?? '';
-    })
-  );
-  const ws = XLSX.utils.aoa_to_sheet(aoa);
-  const maxCols = Math.max(1, ...rows.map((r) => r.length));
-  ws['!cols'] = Array.from({ length: maxCols }, (_, c) => {
-    const longest = Math.max(12, ...rows.map((r) => String(r[c] || '').length + 3));
-    return { wch: Math.min(longest, 44) };
-  });
+  const { tabs } = ensureSheetTabs(doc.sheet);
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, (doc.sheet?.sheetName || 'Sheet1').slice(0, 31));
+  const usedNames = new Set<string>();
+
+  for (const tab of tabs) {
+    const rows = tab.rows && tab.rows.length > 0 ? tab.rows : [['']];
+    const aoa = rows.map((row) =>
+      row.map((val) => {
+        const trimmed = (val ?? '').trim();
+        if (trimmed.startsWith('=')) {
+          return { t: 'n', f: trimmed.slice(1) };
+        }
+        if (trimmed !== '' && !Number.isNaN(Number(trimmed))) {
+          return Number(trimmed);
+        }
+        return val ?? '';
+      })
+    );
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    const maxCols = Math.max(1, ...rows.map((r) => r.length));
+    ws['!cols'] = Array.from({ length: maxCols }, (_, c) => {
+      const longest = Math.max(13, ...rows.map((r) => String(r[c] || '').length + 4));
+      return { wch: Math.min(longest, 46) };
+    });
+
+    let cleanName = (tab.name || 'Sheet').replace(/[\\/?*[\]:]/g, '').slice(0, 28) || 'Sheet';
+    let suffix = 2;
+    while (usedNames.has(cleanName)) {
+      cleanName = `${cleanName.slice(0, 25)}_${suffix++}`;
+    }
+    usedNames.add(cleanName);
+    XLSX.utils.book_append_sheet(wb, ws, cleanName);
+  }
+
   XLSX.writeFile(wb, `${safeSlug(doc.title)}.xlsx`);
 }
