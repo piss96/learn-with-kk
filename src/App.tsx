@@ -51,7 +51,7 @@ import {
 } from './types/app';
 
 const THEME_STORAGE_KEY = 'kkstudio_theme';
-const LANG_STORAGE_KEY = 'kkstudio_lang';
+const LANG_STORAGE_KEY = 'kkstudio_lang_v2';
 
 function createFreshProject(index: number, lang: Language): StudioProject {
   const now = Date.now();
@@ -95,6 +95,11 @@ export function App() {
   const activeUid = user?.uid || '';
   const copy = t(lang);
 
+  const handleChangeLang = (nextLang: Language) => {
+    setLang(nextLang);
+    localStorage.setItem(LANG_STORAGE_KEY, nextLang);
+  };
+
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     localStorage.setItem(THEME_STORAGE_KEY, theme);
@@ -106,7 +111,6 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.lang = lang;
-    localStorage.setItem(LANG_STORAGE_KEY, lang);
   }, [lang]);
 
   useEffect(() => {
@@ -466,7 +470,7 @@ export function App() {
         <ParticleBackground theme={theme} />
         <LoginPage
           lang={lang}
-          onChangeLang={setLang}
+          onChangeLang={handleChangeLang}
           theme={theme}
           onToggleTheme={handleToggleTheme}
           onAuthenticated={(loggedInUser) => {
@@ -489,7 +493,7 @@ export function App() {
           theme={theme}
           onToggleTheme={handleToggleTheme}
           lang={lang}
-          onChangeLang={setLang}
+          onChangeLang={handleChangeLang}
           user={user}
           onOpenSettings={() => setSettingsOpen(true)}
           onLogOut={handleLogOut}
@@ -588,7 +592,7 @@ export function App() {
         theme={theme}
         lang={lang}
         onChangeTheme={setTheme}
-        onChangeLang={setLang}
+        onChangeLang={handleChangeLang}
         onSaveProfile={handleSaveProfile}
         onClose={() => setSettingsOpen(false)}
       />
