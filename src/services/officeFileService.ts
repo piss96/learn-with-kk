@@ -3,11 +3,14 @@ import type {
   Language,
   OfficeDocument,
   OfficeFormat,
+  PosterAspectRatio,
   SheetData,
   SheetTab,
   SlideData,
   WordDocData,
 } from '../types/app';
+import { isSafeDisplayImageSrc, sanitizeHtmlStrict } from '../utils/security';
+import { synthesizeStudioArtwork } from './aiImageService';
 import {
   buildDefaultRowStyles,
   compileDraftToSlide,
@@ -18,6 +21,8 @@ import {
   WORD_PALETTES,
   wordBlocksToHtml,
 } from './officeThemes';
+import { downloadPosterImage } from './posterExportService';
+import { compilePosterDraft } from './posterThemes';
 
 function triggerDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
@@ -303,22 +308,72 @@ export function evaluateCellDisplay(raw: string, rows: string[][], numFormat?: C
    Rich Aesthetic Starter / Blank Document Factory
    -------------------------------------------------------------------------- */
 
-export function createBlankDocument(format: OfficeFormat, lang: Language): OfficeDocument {
+export function createBlankDocument(
+  format: OfficeFormat,
+  lang: Language,
+  posterRatio: PosterAspectRatio = '9:16'
+): OfficeDocument {
   const now = Date.now();
   const id = `doc_${crypto.randomUUID().slice(0, 10)}`;
 
+  if (format === 'poster') {
+    const isVi = lang === 'vi';
+    const artUrl = synthesizeStudioArtwork({
+      prompt: 'modern creative design showcase golden amber lighting editorial poster',
+      aspectRatio: posterRatio,
+      palette: { bg: '#0D1017', accent: '#E87342', secondary: '#243B55', isDark: true },
+    });
+    const poster = compilePosterDraft(
+      {
+        theme: 'editorial_dark',
+        layout: 'hero_bleed',
+        badge: isVi ? 'KK POSTER STUDIO' : 'KK POSTER STUDIO',
+        headline: isVi ? 'Thiết kế Poster Chuyên nghiệp' : 'Design Stunning Posters Fast',
+        subtitle: isVi
+          ? 'Thay đổi hình ảnh tùy thích, chỉnh sửa văn bản trực tiếp và tải xuống ngay chuẩn 9:16, 1:1 hoặc 16:9.'
+          : 'Swap any photo or generate AI artwork, edit text inline, and download directly in 9:16, 1:1, or 16:9.',
+        detailsTitle: isVi ? 'THÔNG TIN SỰ KIỆN' : 'EVENT DETAILS',
+        detailsBody: isVi
+          ? 'Thứ Bảy · 19:00 · Sảnh Chính KK Studio'
+          : 'Saturday · 7:00 PM · KK Studio Main Hall',
+        ctaText: isVi ? 'KHÁM PHÁ NGAY' : 'EXPLORE NOW',
+        backgroundImageUrl: artUrl,
+        backgroundImagePrompt: 'dramatic studio editorial lighting, modern abstract sculpture, poster photography',
+      },
+      posterRatio
+    );
+    return {
+      id,
+      title: isVi ? 'Poster mới' : 'Untitled Poster',
+      format: 'poster',
+      source: 'blank',
+      prompt: '',
+      poster,
+      aiEditCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
   if (format === 'pptx') {
     const isVi = lang === 'vi';
+    const coverArt = synthesizeStudioArtwork({
+      prompt: 'modern minimalist architecture warm amber sunlight presentation cover',
+      aspectRatio: '4:3',
+      palette: { bg: '#0E1117', accent: '#E67A45', secondary: '#1D293B', isDark: true },
+    });
     const slides: SlideData[] = [
       compileDraftToSlide(
         {
-          layout: 'hero',
+          layout: 'visual_hero',
           eyebrow: isVi ? 'KK STUDIO DECK' : 'KK STUDIO DECK',
           title: isVi ? 'Tiêu đề Bài thuyết trình' : 'Presentation Title',
           subtitle: isVi
-            ? 'Nhấp trực tiếp vào bất kỳ phần tử nào để kéo thả, đổi kích thước hoặc tùy chỉnh màu sắc như Canva.'
-            : 'Click any element on the canvas to drag, resize, restyle, or edit directly like Canva & PowerPoint.',
-          callout: isVi ? 'Chủ đề Obsidian · Bố cục 16:9 Chuẩn trình chiếu' : 'Obsidian Theme · Widescreen 16:9 Studio Canvas',
+            ? 'Nhấp vào bất kỳ chữ hay hình ảnh nào để thay đổi, tạo ảnh AI mới hoặc kéo thả bố cục.'
+            : 'Click any text or image to edit, replace with AI visuals, or drag & resize elements freely.',
+          callout: isVi ? 'Chủ đề Obsidian · Kèm hình ảnh AI & xuất .pptx chuẩn' : 'Obsidian Theme · AI Visuals & Native .pptx Export',
+          imageUrl: coverArt,
+          imagePrompt: 'modern minimalist architecture warm amber lighting editorial photography',
           notes: isVi ? 'Slide mở đầu giới thiệu chủ đề chính.' : 'Opening cover slide introducing your topic.',
         },
         'obsidian',
@@ -333,12 +388,12 @@ export function createBlankDocument(format: OfficeFormat, lang: Language): Offic
           cards: isVi
             ? [
                 { tag: '01', title: 'Ý tưởng rõ ràng', body: 'Trình bày thông điệp cốt lõi ngắn gọn và trực quan.' },
-                { tag: '02', title: 'Dữ liệu thuyết phục', body: 'Kết hợp con số nổi bật, biểu đồ tiến độ và thẻ KPI.' },
+                { tag: '02', title: 'Hình ảnh & Dữ liệu', body: 'Kết hợp ảnh AI minh họa, con số KPI và biểu đồ tiến độ.' },
                 { tag: '03', title: 'Hành động cụ thể', body: 'Kết thúc bằng lộ trình thực hiện và mục tiêu đo được.' },
               ]
             : [
                 { tag: '01', title: 'Clear Narrative', body: 'Present core ideas cleanly with visual hierarchy.' },
-                { tag: '02', title: 'Evidence & Metrics', body: 'Pair key points with KPI cards and progress bars.' },
+                { tag: '02', title: 'Visuals & Metrics', body: 'Pair AI-generated imagery with KPI cards and progress bars.' },
                 { tag: '03', title: 'Actionable Next Steps', body: 'Close with a concrete roadmap and measurable goals.' },
               ],
         },
@@ -362,8 +417,8 @@ export function createBlankDocument(format: OfficeFormat, lang: Language): Offic
                 { value: '100%', label: 'Native .pptx Export', note: 'Opens cleanly in PowerPoint' },
               ],
           bullets: isVi
-            ? ['Thử đổi chủ đề màu hoặc thêm thẻ, hình khối, hình ảnh ở thanh công cụ bên trái.']
-            : ['Try switching themes or inserting shapes, stat cards, and images from the left studio rail.'],
+            ? ['Thử đổi chủ đề màu hoặc tạo thêm hình ảnh AI ngay trong thanh công cụ bên trái.']
+            : ['Try switching themes or generating new AI images directly from the left studio rail.'],
         },
         'obsidian',
         2
@@ -560,20 +615,6 @@ export function createBlankDocument(format: OfficeFormat, lang: Language): Offic
    Upload Parsers (.pptx, .docx, .xlsx / .csv)
    -------------------------------------------------------------------------- */
 
-function sanitizeHtmlBasic(rawHtml: string): string {
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(rawHtml, 'text/html');
-  doc.querySelectorAll('script,style,iframe,object,embed').forEach((el) => el.remove());
-  doc.querySelectorAll('*').forEach((el) => {
-    for (const attr of Array.from(el.attributes)) {
-      if (attr.name.toLowerCase().startsWith('on') || attr.value.toLowerCase().startsWith('javascript:')) {
-        el.removeAttribute(attr.name);
-      }
-    }
-  });
-  return doc.body.innerHTML || '<p></p>';
-}
-
 export async function parseUploadedOfficeFile(file: File, lang: Language): Promise<OfficeDocument> {
   const lower = file.name.toLowerCase();
   const baseTitle = file.name.replace(/\.[^.]+$/, '') || 'Uploaded File';
@@ -666,7 +707,7 @@ export async function parseUploadedOfficeFile(file: File, lang: Language): Promi
   if (lower.endsWith('.docx')) {
     const mammoth = await import('mammoth/mammoth.browser').catch(() => import('mammoth'));
     const result = await mammoth.convertToHtml({ arrayBuffer: await file.arrayBuffer() });
-    const html = sanitizeHtmlBasic(result.value || `<h1>${baseTitle}</h1><p></p>`);
+    const html = sanitizeHtmlStrict(result.value || `<h1>${baseTitle}</h1><p></p>`);
     const structured = ensureWordBlocks({ html }, baseTitle);
     return {
       id,
@@ -775,6 +816,11 @@ function dataUrlToUint8Array(dataUrl: string): Uint8Array | null {
 }
 
 export async function exportOfficeDocument(doc: OfficeDocument): Promise<void> {
+  if (doc.format === 'poster' && doc.poster) {
+    await downloadPosterImage(doc.poster, doc.title, doc.poster.aspectRatio, 'png');
+    return;
+  }
+
   if (doc.format === 'pptx') {
     const PptxGenJSMod = await import('pptxgenjs');
     const PptxGenJS = PptxGenJSMod.default || PptxGenJSMod;
@@ -789,7 +835,7 @@ export async function exportOfficeDocument(doc: OfficeDocument): Promise<void> {
 
     rawSlides.forEach((rawSl, slIdx) => {
       const sl = ensureSlideElements(rawSl, slIdx);
-      const pal = getSlidePalette(sl.theme, sl.accentColor, sl.bgColor);
+      const pal = getSlidePalette(sl.theme, sl.accentColor, sl.bgColor, sl.customDesign);
       const slide = pptx.addSlide();
       slide.background = { color: hexNoHash(pal.bg, '0E1117') };
 
@@ -1017,15 +1063,19 @@ export async function exportOfficeDocument(doc: OfficeDocument): Promise<void> {
             rectRadius: 0.5,
             fill: { color: accentHex },
           });
-        } else if (el.kind === 'image' && el.imageUrl) {
+        } else if (el.kind === 'image' && el.imageUrl && isSafeDisplayImageSrc(el.imageUrl)) {
           try {
+            const imgOpt = el.imageUrl.startsWith('data:image/')
+              ? { data: el.imageUrl }
+              : { path: el.imageUrl };
             slide.addImage({
-              data: el.imageUrl,
+              ...imgOpt,
               x,
               y,
               w,
               h,
-              sizing: { type: 'contain', w, h },
+              rounding: Boolean(el.borderRadius && el.borderRadius >= 18),
+              sizing: { type: el.imageFit === 'contain' ? 'contain' : 'cover', w, h },
             });
           } catch {
             // Skip broken external image gracefully

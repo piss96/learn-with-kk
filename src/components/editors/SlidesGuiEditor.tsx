@@ -18,6 +18,7 @@ import {
   Layers,
   LayoutTemplate,
   List,
+  Loader2,
   Maximize2,
   Minus,
   Move,
@@ -25,6 +26,7 @@ import {
   Play,
   Plus,
   Redo2,
+  RefreshCw,
   Shapes,
   Sparkles,
   Square,
@@ -34,9 +36,12 @@ import {
   Type,
   Underline,
   Undo2,
+  Upload,
+  Wand2,
   X,
 } from 'lucide-react';
 import { t } from '../../i18n/strings';
+import { generateAiVisual } from '../../services/aiImageService';
 import {
   applyThemeToSlide,
   compileDraftToSlide,
@@ -62,14 +67,16 @@ interface SlidesGuiEditorProps {
 
 type LeftRailTab = 'slides' | 'design' | 'elements';
 
+// Quote layout removed; replaced with visual_hero and visual_split with AI image slots
 const LAYOUT_OPTIONS: Array<{ id: SlideLayout; labelEn: string; labelVi: string }> = [
+  { id: 'visual_hero', labelEn: 'Visual Cover', labelVi: 'Bìa + Ảnh' },
   { id: 'hero', labelEn: 'Cover Hero', labelVi: 'Bìa Hero' },
+  { id: 'visual_split', labelEn: 'Visual Split', labelVi: 'Chia Đôi + Ảnh' },
   { id: 'cards', labelEn: 'Cards Grid', labelVi: 'Lưới Thẻ' },
   { id: 'metrics', labelEn: 'KPI Metrics', labelVi: 'Chỉ số KPI' },
   { id: 'split', labelEn: 'Split Panel', labelVi: 'Chia Đôi' },
   { id: 'timeline', labelEn: 'Timeline', labelVi: 'Lộ trình' },
   { id: 'comparison', labelEn: 'Compare A/B', labelVi: 'So sánh A/B' },
-  { id: 'quote', labelEn: 'Pull Quote', labelVi: 'Trích dẫn' },
   { id: 'content', labelEn: 'Structured', labelVi: 'Tiêu chuẩn' },
 ];
 
@@ -81,7 +88,7 @@ function compressSlideImage(file: File): Promise<string> {
     reader.onload = () => {
       const img = new Image();
       img.onload = () => {
-        const maxSide = 900;
+        const maxSide = 960;
         const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
         const canvas = document.createElement('canvas');
         canvas.width = Math.max(1, Math.round(img.width * scale));
@@ -92,7 +99,7 @@ function compressSlideImage(file: File): Promise<string> {
           return;
         }
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/jpeg', 0.84));
+        resolve(canvas.toDataURL('image/jpeg', 0.85));
       };
       img.onerror = () => reject(new Error('Invalid image'));
       img.src = String(reader.result || '');
@@ -115,9 +122,12 @@ export function SlidesGuiEditor({ doc, lang, onChange, onExport }: SlidesGuiEdit
   const [presenting, setPresenting] = useState(false);
   const [undoStack, setUndoStack] = useState<SlideData[][]>([]);
   const [redoStack, setRedoStack] = useState<SlideData[][]>([]);
+  const [aiImgPrompt, setAiImgPrompt] = useState('');
+  const [imgBusy, setImgBusy] = useState(false);
 
   const canvasRef = useRef<HTMLDivElement | null>(null);
   const imgInputRef = useRef<HTMLInputElement | null>(null);
+  const replaceImgInputRef = useRef<HTMLInputElement | null>(null);
   const dragStateRef = useRef<{
     mode: 'move' | 'resize';
     elId: string;
@@ -133,7 +143,12 @@ export function SlidesGuiEditor({ doc, lang, onChange, onExport }: SlidesGuiEdit
 
   const safeIdx = Math.min(selectedIdx, Math.max(0, slides.length - 1));
   const activeSlide = slides[safeIdx];
-  const palette = getSlidePalette(activeSlide?.theme, activeSlide?.accentColor, activeSlide?.bgColor);
+  const palette = getSlidePalette(
+    activeSlide?.theme,
+    activeSlide?.accentColor,
+    activeSlide?.bgColor,
+    activeSlide?.customDesign
+  );
   const elements = activeSlide?.elements || [];
   const selectedEl = elements.find((e) => e.id === selectedElId) || null;
 
@@ -261,7 +276,8 @@ export function SlidesGuiEditor({ doc, lang, onChange, onExport }: SlidesGuiEdit
           : ['First key takeaway', 'Second key takeaway', 'Third key takeaway'],
       },
       activeSlide?.theme || 'obsidian',
-      slides.length
+      slides.length,
+      activeSlide?.customDesign
     );
     const next = [...slides];
     next.splice(safeIdx + 1, 0, newSlide);
@@ -311,6 +327,7 @@ export function SlidesGuiEditor({ doc, lang, onChange, onExport }: SlidesGuiEdit
     const textBody = elements.find((e) => e.kind === 'text')?.text || activeSlide.subtitle;
     const bulletItems = elements.find((e) => e.kind === 'bullets')?.bullets || activeSlide.bullets;
     const badgeText = elements.find((e) => e.kind === 'badge')?.text || activeSlide.eyebrow;
+    const existingImg = elements.find((e) => e.kind === 'image');
 
     const rebuilt = compileDraftToSlide(
       {
@@ -320,15 +337,19 @@ export function SlidesGuiEditor({ doc, lang, onChange, onExport }: SlidesGuiEdit
         subtitle: textBody,
         bullets: bulletItems,
         notes: activeSlide.notes,
+        imageUrl: existingImg?.imageUrl,
+        imagePrompt: existingImg?.imagePrompt || activeSlide.imagePrompt || headingText,
       },
       activeSlide.theme,
-      safeIdx
+      safeIdx,
+      activeSlide.customDesign
     );
     updateActiveSlide({
       ...rebuilt,
       id: activeSlide.id,
       bgColor: activeSlide.bgColor,
       accentColor: activeSlide.accentColor,
+      customDesign: activeSlide.customDesign,
     });
     setSelectedElId(null);
   };
@@ -342,8 +363,13 @@ export function SlidesGuiEditor({ doc, lang, onChange, onExport }: SlidesGuiEdit
     }
   };
 
-  /* -------------------- Element Insertion & Operations -------------------- */
-  const insertElement = (kind: SlideElement['kind'], shapeType?: SlideElement['shapeType'], imageUrl?: string) => {
+  /* -------------------- Element Insertion & AI Images -------------------- */
+  const insertElement = (
+    kind: SlideElement['kind'],
+    shapeType?: SlideElement['shapeType'],
+    imageUrl?: string,
+    imagePrompt?: string
+  ) => {
     if (!activeSlide) return;
     const maxZ = elements.reduce((acc, el) => Math.max(acc, el.zIndex ?? 1), 1);
     const id = `el_${crypto.randomUUID().slice(0, 6)}`;
@@ -469,12 +495,14 @@ export function SlidesGuiEditor({ doc, lang, onChange, onExport }: SlidesGuiEdit
         id,
         kind: 'image',
         x: 54,
-        y: 20,
-        w: 38,
-        h: 52,
+        y: 16,
+        w: 40,
+        h: 64,
         zIndex: maxZ + 1,
         imageUrl,
-        borderRadius: 14,
+        imagePrompt,
+        imageFit: 'cover',
+        borderRadius: 16,
       };
     } else {
       created = {
@@ -505,6 +533,46 @@ export function SlidesGuiEditor({ doc, lang, onChange, onExport }: SlidesGuiEdit
       insertElement('image', undefined, dataUrl);
     } catch {
       // ignore invalid image
+    }
+  };
+
+  const handleReplaceImageUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !selectedEl || selectedEl.kind !== 'image') return;
+    try {
+      const dataUrl = await compressSlideImage(file);
+      updateElement(selectedEl.id, { imageUrl: dataUrl });
+    } catch {
+      // ignore invalid image
+    }
+  };
+
+  const handleGenerateAiSlideImage = async (targetElId?: string, customPrompt?: string) => {
+    const promptText =
+      (customPrompt || aiImgPrompt || selectedEl?.imagePrompt || activeSlide?.title || 'modern editorial presentation visual').trim();
+    if (!promptText || imgBusy) return;
+    setImgBusy(true);
+    try {
+      const res = await generateAiVisual({
+        prompt: promptText,
+        aspectRatio: '4:3',
+        qualityMode: 'slide',
+        palette: {
+          bg: palette.bg,
+          accent: palette.accent,
+          secondary: palette.bgSecondary,
+          isDark: palette.isDark,
+        },
+      });
+      if (targetElId) {
+        updateElement(targetElId, { imageUrl: res.imageDataUrl, imagePrompt: promptText });
+      } else {
+        insertElement('image', undefined, res.imageDataUrl, promptText);
+        setAiImgPrompt('');
+      }
+    } finally {
+      setImgBusy(false);
     }
   };
 
@@ -638,7 +706,14 @@ export function SlidesGuiEditor({ doc, lang, onChange, onExport }: SlidesGuiEdit
               style={{
                 color: el.textColor || (el.kind === 'heading' ? palette.text : palette.muted),
                 fontSize: `clamp(${Math.max(11, Math.round((el.fontSize || 16) * 0.52))}px, ${((el.fontSize || 16) * 0.095).toFixed(2)}vw, ${el.fontSize || 16}px)`,
-                fontWeight: el.kind === 'heading' ? (el.fontWeight === 'normal' ? 500 : 800) : el.fontWeight === 'bold' ? 700 : 400,
+                fontWeight:
+                  el.kind === 'heading'
+                    ? el.fontWeight === 'normal'
+                      ? 500
+                      : 800
+                    : el.fontWeight === 'bold'
+                    ? 700
+                    : 400,
                 fontStyle: el.italic ? 'italic' : 'normal',
                 textDecoration: el.underline ? 'underline' : 'none',
                 textAlign: el.align || 'left',
@@ -650,7 +725,14 @@ export function SlidesGuiEditor({ doc, lang, onChange, onExport }: SlidesGuiEdit
               style={{
                 color: el.textColor || (el.kind === 'heading' ? palette.text : palette.muted),
                 fontSize: `${Math.round((el.fontSize || 16) * 1.12)}px`,
-                fontWeight: el.kind === 'heading' ? (el.fontWeight === 'normal' ? 500 : 800) : el.fontWeight === 'bold' ? 700 : 400,
+                fontWeight:
+                  el.kind === 'heading'
+                    ? el.fontWeight === 'normal'
+                      ? 500
+                      : 800
+                    : el.fontWeight === 'bold'
+                    ? 700
+                    : 400,
                 fontStyle: el.italic ? 'italic' : 'normal',
                 textDecoration: el.underline ? 'underline' : 'none',
                 textAlign: el.align || 'left',
@@ -758,9 +840,17 @@ export function SlidesGuiEditor({ doc, lang, onChange, onExport }: SlidesGuiEdit
               </>
             ) : (
               <>
-                {el.value && <div className="canva-card-tag" style={{ color: el.accentColor || palette.accent }}>{el.value}</div>}
+                {el.value && (
+                  <div className="canva-card-tag" style={{ color: el.accentColor || palette.accent }}>
+                    {el.value}
+                  </div>
+                )}
                 {el.label && <div className="canva-card-title">{el.label}</div>}
-                {el.text && <div className="canva-card-body" style={{ color: palette.muted }}>{el.text}</div>}
+                {el.text && (
+                  <div className="canva-card-body" style={{ color: palette.muted }}>
+                    {el.text}
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -806,9 +896,15 @@ export function SlidesGuiEditor({ doc, lang, onChange, onExport }: SlidesGuiEdit
               </>
             ) : (
               <>
-                <div className="canva-metric-val" style={{ color: el.accentColor || palette.accent }}>{el.value}</div>
+                <div className="canva-metric-val" style={{ color: el.accentColor || palette.accent }}>
+                  {el.value}
+                </div>
                 <div className="canva-metric-lbl">{el.label}</div>
-                {el.text && <div className="canva-metric-note" style={{ color: palette.muted }}>{el.text}</div>}
+                {el.text && (
+                  <div className="canva-metric-note" style={{ color: palette.muted }}>
+                    {el.text}
+                  </div>
+                )}
               </>
             )}
           </div>
@@ -853,21 +949,76 @@ export function SlidesGuiEditor({ doc, lang, onChange, onExport }: SlidesGuiEdit
           </div>
         )}
 
-        {el.kind === 'image' && el.imageUrl && (
-          <img
-            src={el.imageUrl}
-            alt="Slide visual"
-            className="canva-el-img"
-            style={{ borderRadius: `${el.borderRadius ?? 12}px` }}
-            draggable={false}
-          />
-        )}
+        {el.kind === 'image' &&
+          (el.imageUrl ? (
+            <img
+              src={el.imageUrl}
+              alt={el.imagePrompt || 'Slide visual'}
+              className="canva-el-img"
+              style={{
+                borderRadius: `${el.borderRadius ?? 14}px`,
+                objectFit: el.imageFit === 'contain' ? 'contain' : 'cover',
+              }}
+              draggable={false}
+            />
+          ) : (
+            <div
+              className="canva-img-empty-slot"
+              style={{
+                borderRadius: `${el.borderRadius ?? 14}px`,
+                background: palette.surface,
+                borderColor: palette.surfaceBorder,
+                color: palette.muted,
+              }}
+            >
+              <ImagePlus size={22} />
+              <span style={{ fontSize: '0.72rem', fontWeight: 600 }}>
+                {isVi ? 'Chưa có ảnh' : 'Empty visual slot'}
+              </span>
+              {interactive && (
+                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      setSelectedElId(el.id);
+                      void handleGenerateAiSlideImage(el.id, el.imagePrompt || activeSlide?.title);
+                    }}
+                    disabled={imgBusy}
+                  >
+                    <Wand2 size={12} /> {isVi ? 'Tạo ảnh AI' : 'AI Image'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={(ev) => {
+                      ev.stopPropagation();
+                      setSelectedElId(el.id);
+                      replaceImgInputRef.current?.click();
+                    }}
+                  >
+                    <Upload size={12} /> {isVi ? 'Tải ảnh' : 'Upload'}
+                  </button>
+                </div>
+              )}
+            </div>
+          ))}
       </div>
     );
   };
 
   return (
     <div id="slides-gui-editor" className="office-gui-window canva-studio-window">
+      <input
+        ref={replaceImgInputRef}
+        id="canva-replace-image-input"
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        onChange={handleReplaceImageUpload}
+        style={{ display: 'none' }}
+      />
+
       {/* Titlebar */}
       <div className="office-gui-titlebar">
         <div className="office-gui-brand">
@@ -883,6 +1034,9 @@ export function SlidesGuiEditor({ doc, lang, onChange, onExport }: SlidesGuiEdit
           <span className="studio-meta-chip">
             {safeIdx + 1} / {slides.length}
           </span>
+          {activeSlide?.customDesign?.styleLabel && (
+            <span className="studio-meta-chip">{activeSlide.customDesign.styleLabel}</span>
+          )}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -938,6 +1092,63 @@ export function SlidesGuiEditor({ doc, lang, onChange, onExport }: SlidesGuiEdit
         {selectedEl ? (
           <>
             <span className="studio-sel-tag">{selectedEl.kind.toUpperCase()}</span>
+
+            {selectedEl.kind === 'image' && (
+              <>
+                <button
+                  id="canva-img-replace-btn"
+                  type="button"
+                  className="ribbon-btn"
+                  onClick={() => replaceImgInputRef.current?.click()}
+                >
+                  <Upload size={13} />
+                  <span>{isVi ? 'Đổi ảnh' : 'Replace Photo'}</span>
+                </button>
+                <button
+                  id="canva-img-ai-regen-btn"
+                  type="button"
+                  className="ribbon-btn"
+                  disabled={imgBusy}
+                  onClick={() =>
+                    void handleGenerateAiSlideImage(
+                      selectedEl.id,
+                      selectedEl.imagePrompt || activeSlide?.title
+                    )
+                  }
+                >
+                  {imgBusy ? (
+                    <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} />
+                  ) : (
+                    <RefreshCw size={13} />
+                  )}
+                  <span>{isVi ? 'Tạo ảnh AI mới' : 'AI Regenerate'}</span>
+                </button>
+                <select
+                  id="canva-img-fit-select"
+                  className="ribbon-select"
+                  value={selectedEl.imageFit || 'cover'}
+                  onChange={(e) =>
+                    updateElement(selectedEl.id, { imageFit: e.target.value as 'cover' | 'contain' })
+                  }
+                  aria-label="Image fit"
+                >
+                  <option value="cover">{isVi ? 'Phủ khung' : 'Cover'}</option>
+                  <option value="contain">{isVi ? 'Vừa khung' : 'Contain'}</option>
+                </select>
+                <select
+                  id="canva-img-radius-select"
+                  className="ribbon-select"
+                  value={selectedEl.borderRadius ?? 16}
+                  onChange={(e) => updateElement(selectedEl.id, { borderRadius: Number(e.target.value) })}
+                  aria-label="Corner radius"
+                >
+                  <option value={0}>{isVi ? 'Góc vuông' : 'Sharp'}</option>
+                  <option value={14}>{isVi ? 'Bo nhẹ' : 'Rounded'}</option>
+                  <option value={24}>{isVi ? 'Bo mạnh' : 'Soft Pill'}</option>
+                </select>
+              </>
+            )}
+
             {(selectedEl.kind === 'heading' ||
               selectedEl.kind === 'text' ||
               selectedEl.kind === 'bullets' ||
@@ -948,7 +1159,9 @@ export function SlidesGuiEditor({ doc, lang, onChange, onExport }: SlidesGuiEdit
                   id="canva-font-select"
                   className="ribbon-select"
                   value={selectedEl.fontFamily || palette.font}
-                  onChange={(e) => updateElement(selectedEl.id, { fontFamily: e.target.value as 'sans' | 'serif' | 'mono' })}
+                  onChange={(e) =>
+                    updateElement(selectedEl.id, { fontFamily: e.target.value as 'sans' | 'serif' | 'mono' })
+                  }
                   aria-label="Font family"
                 >
                   <option value="sans">Sans</option>
@@ -1047,36 +1260,41 @@ export function SlidesGuiEditor({ doc, lang, onChange, onExport }: SlidesGuiEdit
               </label>
             )}
 
-            <span className="ribbon-sep" />
-            <label className="ribbon-color-picker" title={isVi ? 'Màu chữ / điểm nhấn' : 'Text / Accent color'}>
-              <span>A</span>
-              <input
-                id="canva-el-textcolor"
-                type="color"
-                value={selectedEl.textColor?.startsWith('#') ? selectedEl.textColor : '#FFFFFF'}
-                onChange={(e) =>
-                  updateElement(selectedEl.id, {
-                    textColor: e.target.value,
-                    accentColor: selectedEl.kind === 'badge' ? e.target.value : selectedEl.accentColor,
-                  })
-                }
-              />
-            </label>
-            {(selectedEl.kind === 'card' ||
-              selectedEl.kind === 'metric' ||
-              selectedEl.kind === 'progress' ||
-              selectedEl.kind === 'shape' ||
-              selectedEl.kind === 'badge') && (
-              <label className="ribbon-color-picker" title={isVi ? 'Màu nền khối' : 'Fill color'}>
-                <Square size={12} />
-                <input
-                  id="canva-el-bgcolor"
-                  type="color"
-                  value={selectedEl.bgColor?.startsWith('#') ? selectedEl.bgColor : palette.accent}
-                  onChange={(e) => updateElement(selectedEl.id, { bgColor: e.target.value })}
-                />
-              </label>
+            {selectedEl.kind !== 'image' && (
+              <>
+                <span className="ribbon-sep" />
+                <label className="ribbon-color-picker" title={isVi ? 'Màu chữ / điểm nhấn' : 'Text / Accent color'}>
+                  <span>A</span>
+                  <input
+                    id="canva-el-textcolor"
+                    type="color"
+                    value={selectedEl.textColor?.startsWith('#') ? selectedEl.textColor : '#FFFFFF'}
+                    onChange={(e) =>
+                      updateElement(selectedEl.id, {
+                        textColor: e.target.value,
+                        accentColor: selectedEl.kind === 'badge' ? e.target.value : selectedEl.accentColor,
+                      })
+                    }
+                  />
+                </label>
+                {(selectedEl.kind === 'card' ||
+                  selectedEl.kind === 'metric' ||
+                  selectedEl.kind === 'progress' ||
+                  selectedEl.kind === 'shape' ||
+                  selectedEl.kind === 'badge') && (
+                  <label className="ribbon-color-picker" title={isVi ? 'Màu nền khối' : 'Fill color'}>
+                    <Square size={12} />
+                    <input
+                      id="canva-el-bgcolor"
+                      type="color"
+                      value={selectedEl.bgColor?.startsWith('#') ? selectedEl.bgColor : palette.accent}
+                      onChange={(e) => updateElement(selectedEl.id, { bgColor: e.target.value })}
+                    />
+                  </label>
+                )}
+              </>
             )}
+
             <label className="ribbon-slider-label" title={isVi ? 'Độ mờ' : 'Opacity'}>
               <span>α</span>
               <input
@@ -1129,7 +1347,7 @@ export function SlidesGuiEditor({ doc, lang, onChange, onExport }: SlidesGuiEdit
           </>
         ) : (
           <>
-            <button id="slides-add-btn" type="button" className="ribbon-btn" onClick={() => addSlideWithLayout('content')}>
+            <button id="slides-add-btn" type="button" className="ribbon-btn" onClick={() => addSlideWithLayout('visual_split')}>
               <Plus size={14} />
               <span>{isVi ? 'Thêm slide' : 'New Slide'}</span>
             </button>
@@ -1219,7 +1437,7 @@ export function SlidesGuiEditor({ doc, lang, onChange, onExport }: SlidesGuiEdit
             {railTab === 'slides' && (
               <div className="canva-slides-list">
                 {slides.map((sl, idx) => {
-                  const p = getSlidePalette(sl.theme, sl.accentColor, sl.bgColor);
+                  const p = getSlidePalette(sl.theme, sl.accentColor, sl.bgColor, sl.customDesign);
                   return (
                     <button
                       key={sl.id}
@@ -1268,7 +1486,7 @@ export function SlidesGuiEditor({ doc, lang, onChange, onExport }: SlidesGuiEdit
                       key={th.id}
                       id={`slides-theme-${th.id}`}
                       type="button"
-                      className={`canva-theme-swatch ${activeSlide?.theme === th.id ? 'active' : ''}`}
+                      className={`canva-theme-swatch ${activeSlide?.theme === th.id && !activeSlide?.customDesign ? 'active' : ''}`}
                       onClick={() => applyTheme(th.id, true)}
                     >
                       <span className="canva-swatch-preview" style={{ background: th.bgGradient }}>
@@ -1326,12 +1544,50 @@ export function SlidesGuiEditor({ doc, lang, onChange, onExport }: SlidesGuiEdit
 
             {railTab === 'elements' && (
               <div className="canva-elements-pane">
-                <div className="canva-pane-label">{isVi ? 'Chèn phần tử vào slide' : 'Insert onto Canvas'}</div>
+                {/* AI Image Insert Box right inside PowerPoint Studio */}
+                <div className="canva-ai-img-box">
+                  <div className="canva-pane-label" style={{ marginBottom: 6 }}>
+                    {isVi ? 'Tạo & chèn ảnh AI (FLUX.2)' : 'Generate & Insert AI Image'}
+                  </div>
+                  <input
+                    id="slides-ai-image-prompt"
+                    type="text"
+                    className="glass-input"
+                    style={{ padding: '7px 10px', fontSize: '0.78rem' }}
+                    value={aiImgPrompt}
+                    onChange={(e) => setAiImgPrompt(e.target.value)}
+                    placeholder={isVi ? 'VD: Thành phố xanh tương lai...' : 'e.g. Modern green city at sunrise...'}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && aiImgPrompt.trim() && !imgBusy) {
+                        void handleGenerateAiSlideImage(undefined, aiImgPrompt);
+                      }
+                    }}
+                  />
+                  <button
+                    id="slides-ai-image-gen-btn"
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    style={{ width: '100%', marginTop: 6 }}
+                    disabled={imgBusy}
+                    onClick={() => void handleGenerateAiSlideImage(undefined, aiImgPrompt || activeSlide?.title)}
+                  >
+                    {imgBusy ? (
+                      <Loader2 size={13} style={{ animation: 'spin 1s linear infinite' }} />
+                    ) : (
+                      <Wand2 size={13} />
+                    )}
+                    <span>{isVi ? 'Tạo & Chèn ảnh AI' : 'Generate & Insert Image'}</span>
+                  </button>
+                </div>
+
+                <div className="canva-pane-label" style={{ marginTop: 12 }}>
+                  {isVi ? 'Chèn phần tử vào slide' : 'Insert onto Canvas'}
+                </div>
                 <input
                   ref={imgInputRef}
                   id="canva-image-upload-input"
                   type="file"
-                  accept="image/*"
+                  accept="image/png,image/jpeg,image/webp"
                   onChange={handleImageUpload}
                   style={{ display: 'none' }}
                 />
@@ -1366,7 +1622,7 @@ export function SlidesGuiEditor({ doc, lang, onChange, onExport }: SlidesGuiEdit
                   </button>
                   <button id="canva-add-image" type="button" className="canva-insert-tile" onClick={() => imgInputRef.current?.click()}>
                     <ImagePlus size={16} />
-                    <span>{isVi ? 'Tải ảnh' : 'Image'}</span>
+                    <span>{isVi ? 'Tải ảnh' : 'Upload Photo'}</span>
                   </button>
                   <button id="canva-add-rect" type="button" className="canva-insert-tile" onClick={() => insertElement('shape', 'rounded')}>
                     <Square size={16} />
@@ -1378,7 +1634,7 @@ export function SlidesGuiEditor({ doc, lang, onChange, onExport }: SlidesGuiEdit
                   </button>
                 </div>
 
-                {selectedEl && (
+                {selectedEl && selectedEl.kind !== 'image' && (
                   <>
                     <div className="canva-pane-label" style={{ marginTop: 14 }}>
                       {isVi ? 'Màu nhanh cho phần tử chọn' : 'Quick Color Swatches'}
@@ -1395,7 +1651,13 @@ export function SlidesGuiEditor({ doc, lang, onChange, onExport }: SlidesGuiEdit
                               selectedEl.id,
                               selectedEl.kind === 'shape'
                                 ? { bgColor: hex }
-                                : { accentColor: hex, textColor: selectedEl.kind === 'heading' || selectedEl.kind === 'text' ? hex : selectedEl.textColor }
+                                : {
+                                    accentColor: hex,
+                                    textColor:
+                                      selectedEl.kind === 'heading' || selectedEl.kind === 'text'
+                                        ? hex
+                                        : selectedEl.textColor,
+                                  }
                             )
                           }
                           aria-label={`Apply color ${hex}`}
@@ -1410,10 +1672,7 @@ export function SlidesGuiEditor({ doc, lang, onChange, onExport }: SlidesGuiEdit
         </aside>
 
         {/* Center Interactive Canva Stage */}
-        <div
-          className="canva-stage-well"
-          onClick={() => setSelectedElId(null)}
-        >
+        <div className="canva-stage-well" onClick={() => setSelectedElId(null)}>
           {activeSlide && (
             <div className="canva-stage-scaler" style={{ maxWidth: `${Math.round(860 * (zoom / 100))}px` }}>
               <div
@@ -1430,8 +1689,8 @@ export function SlidesGuiEditor({ doc, lang, onChange, onExport }: SlidesGuiEdit
 
               <div className="canva-stage-hint">
                 {isVi
-                  ? 'Mẹo: Nhấp vào bất kỳ khối nào để sửa trực tiếp, kéo nút di chuyển hoặc góc dưới phải để đổi kích thước.'
-                  : 'Tip: Click any element to edit text inline, drag its move handle to reposition, or drag the bottom-right corner to resize.'}
+                  ? 'Mẹo: Nhấp vào chữ để sửa trực tiếp, nhấp vào ảnh để đổi ảnh hoặc tạo ảnh AI mới, kéo góc để thay đổi kích thước.'
+                  : 'Tip: Click text to edit inline, click any image to upload a replacement or regenerate with AI, and drag handles to reposition or resize.'}
               </div>
 
               {showNotes && (

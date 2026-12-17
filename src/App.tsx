@@ -6,7 +6,7 @@ import { HomeSection } from './components/HomeSection';
 import { HomeworkSection } from './components/HomeworkSection';
 import { LessonSection } from './components/LessonSection';
 import { LoginPage } from './components/LoginPage';
-import { OfficeSection } from './components/OfficeSection';
+import { OfficeSection, type OfficeGeneratePayload } from './components/OfficeSection';
 import { ParticleBackground } from './components/ParticleBackground';
 import { SettingsModal } from './components/SettingsModal';
 import { TopBar } from './components/TopBar';
@@ -44,7 +44,6 @@ import {
   type LessonEntry,
   type LessonFocus,
   type OfficeDocument,
-  type OfficeFormat,
   type StudioProject,
   type ThemeMode,
   type UserProfile,
@@ -250,7 +249,7 @@ export function App() {
     persistProject(updated);
   };
 
-  const handleGenerateOffice = async (format: OfficeFormat, prompt: string) => {
+  const handleGenerateOffice = async (payload: OfficeGeneratePayload) => {
     const currentQuota = await getDailyQuota(activeUid);
     setQuota(currentQuota);
     if (currentQuota.generationsUsed >= DAILY_GENERATION_LIMIT) {
@@ -258,8 +257,12 @@ export function App() {
     }
 
     const generated = await generateOfficeDocWithAi({
-      format,
-      prompt,
+      format: payload.format,
+      prompt: payload.prompt,
+      designPrompt: payload.designPrompt,
+      slideCount: payload.slideCount,
+      includeImages: payload.includeImages,
+      posterAspectRatio: payload.posterAspectRatio,
       lang,
       onStatus: setAiStatus,
     });
@@ -269,8 +272,8 @@ export function App() {
 
     void logCollectedAiUsage(activeUid, {
       task: 'office_generate',
-      format,
-      promptPreview: prompt,
+      format: payload.format,
+      promptPreview: payload.prompt,
       lang,
     });
 

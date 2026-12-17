@@ -1,31 +1,38 @@
 # KK Studio
 
-**Free & Open-Source Cloud AI Workspace — Home · Lesson · Fun · Homework · Office**
+**Free & Open-Source Cloud AI Workspace — Home · Lesson · Fun · Homework · Office & Poster Studio**
 
-KK Studio is a free, open-source web application powered by **remote serverless cloud GPUs** — zero local model downloads, automatic English/Vietnamese prompt detection, and a Canva-inspired visual Office editor across every PC and phone browser.
+KK Studio is a free, open-source web application powered by **remote serverless cloud GPUs** — zero local model downloads, automatic English/Vietnamese prompt detection, hardened full-stack security, and Canva-inspired PowerPoint, Poster, Word & Excel visual editors across desktop and mobile browsers.
 
-## Smart Cloud AI Architecture
+## Stronger Smart Cloud AI Architecture
 
-1. **Primary Reasoning & Design — OpenAI GPT-OSS 120B (`@cf/openai/gpt-oss-120b`) on Cloudflare Workers AI**
-   - 120B parameter flagship model serving **Office** aesthetic design generation, **Lesson**, and text **Homework** at **4.2× higher Neuron efficiency** (`$0.75/M` output vs `$3.20/M`).
-2. **Primary Vision & Fast Arcade — Google Gemma 4 26B A4B (`@cf/google/gemma-4-26b-a4b-it`)**
-   - Multimodal Vision + 256K context serving **Homework Photo** solving and **Fun** game packs at **10.7× higher Neuron efficiency** (`$0.30/M` output), plus instant edge failover.
-3. **Resilient Multi-Layer Fallbacks — Qwen 3.8 27B (`@cf/qwen/qwen3.8-27b`) & Puter Cloud (`google/gemini-3.8-flash`)**
-   - Seamless edge & serverless failover if any single model is busy or daily limits are reached.
-4. **Automatic Prompt-Language Detection**: Responds cleanly in **English** or **Vietnamese** based on the user's prompt language, independent of the UI display language.
+1. **Frontier Multimodal Flagships (Workers Paid / AI Gateway credits, with zero-delay Free-tier bypass)**:
+   - **DeepSeek V4.1 Flash 552B** (`@cf/deepseek-ai/deepseek-v4.1-flash-1214`, 1M context, native Vision + Reasoning)
+   - **Inkling 2 Small 594B** (`@cf/thinkingmachines/inkling-2-small`, 1M context, native Vision + Reasoning)
+2. **Strongest Free-Tier Cloudflare Workers AI Flagships**:
+   - **OpenAI GPT-OSS 120B** (`@cf/openai/gpt-oss-120b`, medium/high reasoning effort) for Office, PowerPoint, Poster & Lesson generation
+   - **Qwen 3.8 27B** (`@cf/qwen/qwen3.8-27b`, native Vision + 262K context) for Homework Vision & complex reasoning
+   - **Gemma 4 26B A4B** (`@cf/google/gemma-4-26b-a4b-it`) & **Llama 4 Scout 109B** (`@cf/meta/llama-4-scout-17b-16e-instruct`) for Fun Arcade & high-speed failover
+3. **AI Visual & Image Generation (`/api/image`)**:
+   - **Black Forest Labs FLUX.2 Klein 4B** (`@cf/black-forest-labs/flux-2-klein-4b`) with exact aspect ratios (`9:16`, `1:1`, `16:9`, `4:3`) and **FLUX.1 Schnell** fallback
+   - **Puter Serverless Backup**: **GPT-5.5** & **Gemini 3.8 Flash** for chat/vision + **GPT Image 2.6 Flare** for image generation, plus offline-safe Canvas artwork synthesis.
 
-## Login, Language & Sections (`Home · Lesson · Fun · Homework · Office`)
+## Security Hardening
 
-- **Liquid-Glass Login Page**: Dedicated Sign In / Sign Up landing screen over live upward particles; logging out returns cleanly to the login screen.
-- **Vietnamese Default + Instant Switcher**: Defaults to **Vietnamese (`VI`)** with a compact `VI | EN` toggle directly to the left of the Light/Dark switch in the top-right corner.
-- **Home**: Feature overview, 3-step guide, mission, data transparency notice, and team credits.
-- **Lesson**: Ask about any topic or subject (English or Vietnamese) and receive three structured cards: **Answer & Core Explanation**, **How to Do It**, and **What to Do to Improve** — with a 1-click button to practice that topic in Fun.
-- **Fun**: Type any subject or topic and play randomized AI-generated games: **Jigsaw Puzzle**, **ABCD Quiz**, **Memory Match**, **True / False Blitz**, and **Word Scramble**.
-- **Homework**: Describe a problem or upload a homework picture to get a clear **Answer** box plus a dedicated **Why & How** box right underneath.
-- **Office Studio (Canva-Grade Visual Editors)**:
-  - **PowerPoint Studio (`.pptx`)**: Prompt-themed 8 palettes, 8 visual layouts (`Hero`, `Cards`, `KPI Metrics`, `Timeline`, `Split`, `Compare`, `Quote`, `Structured`), drag-to-move & resize elements directly on a 16:9 Canva canvas, insert headings/cards/KPIs/progress bars/shapes/images, undo/redo, speaker notes, fullscreen Present mode, and native `.pptx` export.
-  - **Word Studio (`.docx`)**: Publication cover banner, 5 design themes, callout boxes, inline editable data tables, pull quotes, images, live outline, and styled `.docx` export.
-  - **Excel Studio (`.xlsx`)**: 5 dashboard color themes, live formula engine (`SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `ROUND`, `IF`), live KPI summary cards, real-time SVG bar chart, currency/percent formatting, sorting, multi-sheet tabs, and `.xlsx` export.
+- **Authentication**: 210,000-round salted **PBKDF2-SHA256** (with seamless upgrade of legacy accounts), constant-time hash comparison, live password strength policy, progressive brute-force cooldown lockout, and 14-day expiring validated sessions.
+- **API & Edge Protection**: Strict `Origin`/`Referer` + `Sec-Fetch-Site` enforcement, bounded JSON body parsing before deserialization, per-IP sliding-window rate limits (separate tighter limits for `/api/image`), strict raster-only MIME validation (blocking SVG XSS), sanitized error responses, header-based Gemini API keys, and optional HMAC-SHA256 client session tokens.
+- **HTTP & Database Rules**: HSTS preload, `COOP`, `CORP`, `object-src 'none'`, `upgrade-insecure-requests`, write-only append-only `/collected_data`, immutable account identity checks, and monotonic non-decreasing daily quota validation in `database.rules.json`.
+
+## Sections (`Home · Lesson · Fun · Homework · Office`)
+
+- **Lesson**: Ask about any topic or subject (English or Vietnamese) and receive **Answer & Core Explanation**, **How to Do It**, and **What to Do to Improve**.
+- **Fun**: Play AI-generated **Jigsaw Puzzle**, **ABCD Quiz**, **Memory Match**, **True / False Blitz**, and **Word Scramble**.
+- **Homework**: Describe a problem or upload a homework photo for a clear **Answer** plus step-by-step **Why & How**.
+- **Office & Poster Studio**:
+  - **PowerPoint Studio (`.pptx`)**: Custom user design prompts (dynamic WCAG-contrast-checked palettes + 8 curated themes), **automatic AI image generation & insertion into slides**, 9 modern layouts (`Visual Cover`, `Cover Hero`, `Visual Split`, `Cards Grid`, `KPI Metrics`, `Split Panel`, `Timeline`, `Compare A/B`, `Structured` — Quote layout removed), in-editor AI image generator & photo replacement, drag/resize canvas, fullscreen Present mode, and native `.pptx` export.
+  - **Poster Studio (`9:16` · `1:1` · `16:9`)**: Create AI-designed posters with changeable background & foreground photos (upload or FLUX.2 AI regenerate), inline editable headings/badges/info cards/CTA pills, 8 poster themes, 4 layout presets, live ratio switching, and direct high-resolution PNG/JPG downloads in **9:16** (`1080×1920`), **1:1** (`1080×1080`), or **16:9** (`1920×1080`).
+  - **Word Studio (`.docx`)**: Publication themes, callouts, inline editable tables, images, and styled `.docx` export.
+  - **Excel Studio (`.xlsx`)**: Live formula engine, KPI cards, real-time bar chart, multi-sheet tabs, and `.xlsx` export.
 
 ## Team
 

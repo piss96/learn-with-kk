@@ -3222,40 +3222,46 @@ select:focus-visible {
   width: 100%;
   height: 100%;
   border: 1px solid;
-  padding: 12px 14px;
+  padding: 7px 12px;
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 2px;
   overflow: hidden;
 }
 
 .canva-card-accent-bar {
-  width: 30px;
-  height: 3px;
+  width: 26px;
+  height: 2.5px;
   border-radius: 99px;
   flex-shrink: 0;
-  margin-bottom: 2px;
+  margin-bottom: 1px;
 }
 
 .canva-card-tag {
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: 0.64rem;
   font-weight: 800;
+  line-height: 1.15;
+  padding: 0;
+  min-height: 0;
+  flex-shrink: 0;
   text-transform: uppercase;
   letter-spacing: 0.08em;
 }
 
 .canva-card-title {
   font-family: var(--font-display);
-  font-size: clamp(0.78rem, 1.15vw, 1rem);
+  font-size: clamp(0.76rem, 1.1vw, 0.96rem);
   font-weight: 800;
-  line-height: 1.25;
+  line-height: 1.22;
 }
 
 .canva-card-body {
   flex: 1;
-  font-size: clamp(0.68rem, 0.95vw, 0.84rem);
-  line-height: 1.4;
+  min-height: 0;
+  padding: 0;
+  font-size: clamp(0.66rem, 0.9vw, 0.82rem);
+  line-height: 1.32;
 }
 
 .canva-el-metric {
@@ -3930,6 +3936,365 @@ select:focus-visible {
   .canva-el-card,
   .canva-el-metric {
     padding: 7px 9px;
+  }
+}
+
+/* ==========================================================================
+   Password Strength Meter, Custom Design Prompt Bar & Poster Studio
+   ========================================================================== */
+
+.password-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.password-eye-btn {
+  position: absolute;
+  right: 8px;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  display: grid;
+  place-items: center;
+  transition: color 0.16s ease, background-color 0.16s ease;
+}
+
+.password-eye-btn:hover {
+  color: var(--text-primary);
+  background: var(--glass-pill-bg);
+}
+
+.pw-strength-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 4px;
+}
+
+.pw-strength-bars {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+
+.pw-bar {
+  height: 4px;
+  border-radius: 99px;
+  background: var(--glass-border);
+  transition: background-color 0.2s ease;
+}
+
+.pw-bar.lvl-1 {
+  background: var(--accent-danger);
+}
+
+.pw-bar.lvl-2 {
+  background: var(--accent-warn);
+}
+
+.pw-bar.lvl-3 {
+  background: #38bdf8;
+}
+
+.pw-bar.lvl-4 {
+  background: var(--accent-ok);
+}
+
+.pw-strength-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.72rem;
+}
+
+.pw-strength-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.pw-strength-hint {
+  color: var(--text-muted);
+}
+
+/* Office Custom Design Prompt & Slide / Poster Generator Controls */
+.office-design-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 11px 13px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--glass-border);
+  background: var(--glass-pill-bg);
+}
+
+.office-design-input-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.office-design-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  outline: none;
+  font-size: 0.84rem;
+  color: var(--text-primary);
+}
+
+.office-design-input::placeholder {
+  color: var(--text-muted);
+}
+
+.office-design-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.office-preset-pill {
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  color: var(--text-secondary);
+  border-radius: var(--radius-pill);
+  padding: 4px 10px;
+  font-size: 0.72rem;
+  font-weight: 500;
+  transition: border-color 0.16s ease, color 0.16s ease, background-color 0.16s ease;
+}
+
+.office-preset-pill:hover {
+  border-color: var(--glass-border-strong);
+  color: var(--text-primary);
+}
+
+.office-preset-pill.active {
+  background: var(--glass-pill-active);
+  color: var(--glass-pill-active-text);
+  border-color: transparent;
+}
+
+.office-options-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px solid var(--divider);
+}
+
+.office-opt-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.office-toggle-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--glass-border-strong);
+  background: var(--glass-bg);
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  font-weight: 600;
+  transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.office-toggle-chip.active {
+  background: var(--glass-pill-active);
+  color: var(--glass-pill-active-text);
+  border-color: transparent;
+}
+
+/* AI Slide Image Box & Empty Image Frame */
+.canva-ai-img-box {
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-pill-bg);
+}
+
+.canva-img-empty-slot {
+  width: 100%;
+  height: 100%;
+  border: 1.5px dashed;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px;
+  text-align: center;
+}
+
+/* Poster Studio Specific Chrome & Canvas */
+.office-app-badge.poster {
+  background: rgba(232, 115, 66, 0.16);
+  color: #f08a5d;
+  border: 1px solid rgba(232, 115, 66, 0.32);
+}
+
+:root[data-theme='light'] .office-app-badge.poster {
+  background: rgba(199, 78, 50, 0.11);
+  color: #b84226;
+  border-color: rgba(199, 78, 50, 0.25);
+}
+
+.poster-ratio-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--glass-border);
+  background: var(--glass-pill-bg);
+}
+
+.poster-ratio-pill {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  transition: background-color 0.18s ease, color 0.18s ease;
+}
+
+.poster-ratio-pill:hover {
+  color: var(--text-primary);
+}
+
+.poster-ratio-pill.active {
+  background: var(--glass-pill-active);
+  color: var(--glass-pill-active-text);
+}
+
+.poster-export-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.poster-bg-preview-box {
+  width: 100%;
+  height: 112px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--glass-border-strong);
+  background: var(--editor-well);
+}
+
+.poster-bg-preview-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.poster-canvas-frame {
+  position: relative;
+  width: 100%;
+  container-type: inline-size;
+  border-radius: 18px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.48);
+  user-select: none;
+}
+
+.poster-canvas-frame .canva-el-card {
+  padding: clamp(6px, 1.5cqi, 11px) clamp(9px, 2cqi, 14px);
+  gap: 2px;
+}
+
+.poster-canvas-frame .canva-card-accent-bar {
+  width: clamp(20px, 4.5cqi, 30px);
+  height: 2.5px;
+  margin-bottom: 1px;
+}
+
+.poster-canvas-frame .canva-card-tag {
+  line-height: 1.15;
+  padding: 0;
+  min-height: 0;
+  flex-shrink: 0;
+}
+
+.poster-canvas-frame .canva-card-body {
+  line-height: 1.28;
+  min-height: 0;
+  padding: 0;
+}
+
+.poster-bg-layer-img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+}
+
+.poster-overlay-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.poster-el-cta {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 12px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+}
+
+.poster-stage-meta-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+
+@media (max-width: 600px) {
+  .office-options-bar {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .poster-stage-meta-bar {
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
   }
 }
 

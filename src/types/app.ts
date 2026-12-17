@@ -1,7 +1,7 @@
 export type ThemeMode = 'dark' | 'light';
 export type Language = 'en' | 'vi';
 export type ActiveSection = 'home' | 'lesson' | 'fun' | 'homework' | 'office';
-export type OfficeFormat = 'pptx' | 'docx' | 'xlsx';
+export type OfficeFormat = 'pptx' | 'docx' | 'xlsx' | 'poster';
 
 export const DAILY_GENERATION_LIMIT = 15;
 export const DAILY_EDIT_LIMIT = 15;
@@ -39,12 +39,13 @@ export type SlideThemeId =
 
 export type SlideLayout =
   | 'hero'
+  | 'visual_hero'
+  | 'visual_split'
   | 'split'
   | 'cards'
   | 'metrics'
   | 'timeline'
   | 'comparison'
-  | 'quote'
   | 'content'
   | 'freeform';
 
@@ -59,6 +60,18 @@ export type SlideElementKind =
   | 'image'
   | 'progress';
 
+export interface CustomSlideDesign {
+  bg: string;
+  bgSecondary?: string;
+  surface?: string;
+  text?: string;
+  muted?: string;
+  accent: string;
+  isDark?: boolean;
+  font?: 'sans' | 'serif' | 'mono';
+  styleLabel?: string;
+}
+
 export interface SlideElement {
   id: string;
   kind: SlideElementKind;
@@ -72,6 +85,8 @@ export interface SlideElement {
   value?: string;
   bullets?: string[];
   imageUrl?: string;
+  imagePrompt?: string;
+  imageFit?: 'cover' | 'contain';
   shapeType?: 'rect' | 'rounded' | 'circle' | 'line';
   bgColor?: string;
   borderColor?: string;
@@ -98,7 +113,74 @@ export interface SlideData {
   notes?: string;
   bgColor?: string;
   accentColor?: string;
+  customDesign?: CustomSlideDesign;
+  imagePrompt?: string;
   elements?: SlideElement[];
+}
+
+/* --------------------------------------------------------------------------
+   Poster Studio Models (9:16, 1:1, 16:9 Direct Export + Changeable Images/Text)
+   -------------------------------------------------------------------------- */
+
+export type PosterAspectRatio = '9:16' | '1:1' | '16:9';
+
+export type PosterThemeId =
+  | 'editorial_dark'
+  | 'neon_pulse'
+  | 'ivory_gallery'
+  | 'botanical_fresh'
+  | 'sunset_terracotta'
+  | 'ocean_cinema'
+  | 'swiss_bold'
+  | 'midnight_gold';
+
+export type PosterLayoutId = 'hero_bleed' | 'editorial_split' | 'framed_showcase' | 'bold_type';
+
+export type PosterElementKind = 'image' | 'heading' | 'text' | 'badge' | 'cta' | 'card' | 'shape';
+
+export interface PosterElement {
+  id: string;
+  kind: PosterElementKind;
+  x: number; // % (0..100)
+  y: number; // % (0..100)
+  w: number; // %
+  h: number; // %
+  zIndex?: number;
+  text?: string;
+  label?: string;
+  imageUrl?: string;
+  imagePrompt?: string;
+  imageFit?: 'cover' | 'contain';
+  shapeType?: 'rect' | 'rounded' | 'circle' | 'line';
+  bgColor?: string;
+  borderColor?: string;
+  textColor?: string;
+  accentColor?: string;
+  fontSize?: number;
+  fontFamily?: 'sans' | 'serif' | 'mono';
+  fontWeight?: 'normal' | 'bold';
+  italic?: boolean;
+  align?: 'left' | 'center' | 'right';
+  borderRadius?: number;
+  opacity?: number;
+}
+
+export interface PosterData {
+  aspectRatio: PosterAspectRatio;
+  theme: PosterThemeId;
+  layout?: PosterLayoutId;
+  bgColor?: string;
+  bgSecondary?: string;
+  accentColor?: string;
+  textColor?: string;
+  mutedColor?: string;
+  surfaceColor?: string;
+  overlayColor?: string;
+  overlayOpacity?: number;
+  backgroundImageUrl?: string;
+  backgroundImagePrompt?: string;
+  backgroundFit?: 'cover' | 'contain';
+  elements: PosterElement[];
 }
 
 /* --------------------------------------------------------------------------
@@ -201,7 +283,9 @@ export interface OfficeDocument {
   format: OfficeFormat;
   source: 'generated' | 'uploaded' | 'blank';
   prompt: string;
+  designPrompt?: string;
   slides?: SlideData[];
+  poster?: PosterData;
   word?: WordDocData;
   sheet?: SheetData;
   aiEditCount: number;

@@ -1,5 +1,6 @@
 import type {
   CellStyle,
+  CustomSlideDesign,
   SheetData,
   SheetTab,
   SheetThemeId,
@@ -13,7 +14,7 @@ import type {
 } from '../types/app';
 
 /* ==========================================================================
-   1. Curated Presentation Themes (Canva / Keynote quality palettes)
+   1. Curated Presentation Themes + Custom Design Contrast Safeguards
    ========================================================================== */
 
 export interface SlidePalette {
@@ -22,6 +23,7 @@ export interface SlidePalette {
   nameVi: string;
   isDark: boolean;
   bg: string;
+  bgSecondary: string;
   bgGradient: string;
   surface: string;
   surfaceBorder: string;
@@ -40,7 +42,8 @@ export const SLIDE_PALETTES: Record<Exclude<SlideThemeId, 'paper' | 'sand'>, Sli
     nameVi: 'Obsidian Hổ phách',
     isDark: true,
     bg: '#0E1117',
-    bgGradient: 'linear-gradient(145deg, #0E1117 0%, #171C26 100%)',
+    bgSecondary: '#181E2A',
+    bgGradient: 'linear-gradient(145deg, #0E1117 0%, #181E2A 100%)',
     surface: '#19202C',
     surfaceBorder: 'rgba(255,255,255,0.12)',
     text: '#F5F7FB',
@@ -56,7 +59,8 @@ export const SLIDE_PALETTES: Record<Exclude<SlideThemeId, 'paper' | 'sand'>, Sli
     nameVi: 'Giấy Ngà Biên tập',
     isDark: false,
     bg: '#FAF7F1',
-    bgGradient: 'linear-gradient(145deg, #FCFBF8 0%, #F2ECE0 100%)',
+    bgSecondary: '#F1E9DC',
+    bgGradient: 'linear-gradient(145deg, #FCFBF8 0%, #F1E9DC 100%)',
     surface: '#EFE8DA',
     surfaceBorder: 'rgba(24,22,18,0.12)',
     text: '#171512',
@@ -72,6 +76,7 @@ export const SLIDE_PALETTES: Record<Exclude<SlideThemeId, 'paper' | 'sand'>, Sli
     nameVi: 'Đại dương Cobalt',
     isDark: true,
     bg: '#0A1727',
+    bgSecondary: '#122844',
     bgGradient: 'linear-gradient(145deg, #091423 0%, #122844 100%)',
     surface: '#132A45',
     surfaceBorder: 'rgba(148,205,255,0.16)',
@@ -88,6 +93,7 @@ export const SLIDE_PALETTES: Record<Exclude<SlideThemeId, 'paper' | 'sand'>, Sli
     nameVi: 'Xanh Thảo mộc',
     isDark: false,
     bg: '#F2F7F3',
+    bgSecondary: '#E3EFE6',
     bgGradient: 'linear-gradient(145deg, #F6FAF7 0%, #E3EFE6 100%)',
     surface: '#E4EFE7',
     surfaceBorder: 'rgba(19,38,27,0.12)',
@@ -104,6 +110,7 @@ export const SLIDE_PALETTES: Record<Exclude<SlideThemeId, 'paper' | 'sand'>, Sli
     nameVi: 'Xám Doanh nghiệp',
     isDark: true,
     bg: '#151E2C',
+    bgSecondary: '#1F2C40',
     bgGradient: 'linear-gradient(145deg, #131B28 0%, #1F2C40 100%)',
     surface: '#212E43',
     surfaceBorder: 'rgba(255,255,255,0.12)',
@@ -120,6 +127,7 @@ export const SLIDE_PALETTES: Record<Exclude<SlideThemeId, 'paper' | 'sand'>, Sli
     nameVi: 'Cát Ấm Đất nung',
     isDark: false,
     bg: '#F6EFE6',
+    bgSecondary: '#EADFD0',
     bgGradient: 'linear-gradient(145deg, #FAF5EE 0%, #EADFD0 100%)',
     surface: '#ECE1D3',
     surfaceBorder: 'rgba(34,27,21,0.12)',
@@ -136,6 +144,7 @@ export const SLIDE_PALETTES: Record<Exclude<SlideThemeId, 'paper' | 'sand'>, Sli
     nameVi: 'Đêm Xanh Bạc hà',
     isDark: true,
     bg: '#0E1520',
+    bgSecondary: '#162433',
     bgGradient: 'linear-gradient(145deg, #0D141F 0%, #162433 100%)',
     surface: '#192938',
     surfaceBorder: 'rgba(52,211,153,0.18)',
@@ -152,6 +161,7 @@ export const SLIDE_PALETTES: Record<Exclude<SlideThemeId, 'paper' | 'sand'>, Sli
     nameVi: 'Tối giản Thụy Sĩ',
     isDark: false,
     bg: '#FFFFFF',
+    bgSecondary: '#F4F6F9',
     bgGradient: 'linear-gradient(145deg, #FFFFFF 0%, #F4F6F9 100%)',
     surface: '#F2F4F8',
     surfaceBorder: 'rgba(15,20,30,0.12)',
@@ -166,6 +176,52 @@ export const SLIDE_PALETTES: Record<Exclude<SlideThemeId, 'paper' | 'sand'>, Sli
 
 export const SLIDE_THEME_LIST = Object.values(SLIDE_PALETTES);
 
+function isHexColor(c?: string): c is string {
+  return Boolean(c && /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.test(c.trim()));
+}
+
+function expandHex(hex: string): string {
+  const h = hex.trim();
+  if (h.length === 4) {
+    return `#${h[1]}${h[1]}${h[2]}${h[2]}${h[3]}${h[3]}`.toUpperCase();
+  }
+  return h.toUpperCase();
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const full = expandHex(hex);
+  const n = parseInt(full.slice(1), 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function relativeLuminance(hex: string): number {
+  const [r, g, b] = hexToRgb(hex).map((v) => {
+    const c = v / 255;
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrastRatio(hex1: string, hex2: string): number {
+  const l1 = relativeLuminance(hex1);
+  const l2 = relativeLuminance(hex2);
+  const hi = Math.max(l1, l2);
+  const lo = Math.min(l1, l2);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+function hexAlpha(hex: string, alpha: number): string {
+  const [r, g, b] = hexToRgb(hex);
+  return `rgba(${r},${g},${b},${alpha})`;
+}
+
+function shiftHexLightness(hex: string, delta: number): string {
+  const [r, g, b] = hexToRgb(hex);
+  const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v + delta)));
+  const toH = (v: number) => clamp(v).toString(16).padStart(2, '0');
+  return `#${toH(r)}${toH(g)}${toH(b)}`.toUpperCase();
+}
+
 export function normalizeSlideTheme(theme?: SlideThemeId): Exclude<SlideThemeId, 'paper' | 'sand'> {
   if (!theme) return 'obsidian';
   if (theme === 'paper') return 'editorial';
@@ -174,22 +230,125 @@ export function normalizeSlideTheme(theme?: SlideThemeId): Exclude<SlideThemeId,
   return 'obsidian';
 }
 
-export function getSlidePalette(theme?: SlideThemeId, customAccent?: string, customBg?: string): SlidePalette {
+export function sanitizeCustomDesign(raw: unknown): CustomSlideDesign | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const bg = typeof obj.bg === 'string' && isHexColor(obj.bg) ? expandHex(obj.bg) : undefined;
+  const accent = typeof obj.accent === 'string' && isHexColor(obj.accent) ? expandHex(obj.accent) : undefined;
+  if (!bg || !accent) return undefined;
+
+  const isDark = typeof obj.isDark === 'boolean' ? obj.isDark : relativeLuminance(bg) < 0.32;
+  const bgSecondary =
+    typeof obj.bgSecondary === 'string' && isHexColor(obj.bgSecondary)
+      ? expandHex(obj.bgSecondary)
+      : shiftHexLightness(bg, isDark ? 14 : -12);
+  const surface =
+    typeof obj.surface === 'string' && isHexColor(obj.surface)
+      ? expandHex(obj.surface)
+      : shiftHexLightness(bg, isDark ? 18 : -10);
+
+  let text =
+    typeof obj.text === 'string' && isHexColor(obj.text)
+      ? expandHex(obj.text)
+      : isDark
+      ? '#F5F7FB'
+      : '#14171F';
+  if (contrastRatio(bg, text) < 4.5) {
+    text = isDark ? '#F5F7FB' : '#12151C';
+  }
+
+  let muted =
+    typeof obj.muted === 'string' && isHexColor(obj.muted)
+      ? expandHex(obj.muted)
+      : isDark
+      ? '#A3B1C6'
+      : '#555E6D';
+  if (contrastRatio(bg, muted) < 3.0) {
+    muted = isDark ? '#A8B6CC' : '#4E5868';
+  }
+
+  const fontRaw = obj.font;
+  const font: 'sans' | 'serif' | 'mono' =
+    fontRaw === 'serif' || fontRaw === 'mono' ? fontRaw : 'sans';
+
+  return {
+    bg,
+    bgSecondary,
+    surface,
+    text,
+    muted,
+    accent,
+    isDark,
+    font,
+    styleLabel: typeof obj.styleLabel === 'string' ? obj.styleLabel.trim().slice(0, 42) : undefined,
+  };
+}
+
+export function getSlidePalette(
+  theme?: SlideThemeId,
+  customAccent?: string,
+  customBg?: string,
+  customDesign?: CustomSlideDesign
+): SlidePalette {
   const base = SLIDE_PALETTES[normalizeSlideTheme(theme)];
+
+  if (customDesign && isHexColor(customDesign.bg) && isHexColor(customDesign.accent)) {
+    const bg = isHexColor(customBg) ? expandHex(customBg) : expandHex(customDesign.bg);
+    const isDark = customDesign.isDark ?? relativeLuminance(bg) < 0.32;
+    const bgSecondary = isHexColor(customDesign.bgSecondary)
+      ? expandHex(customDesign.bgSecondary)
+      : shiftHexLightness(bg, isDark ? 14 : -12);
+    const accent = isHexColor(customAccent) ? expandHex(customAccent) : expandHex(customDesign.accent);
+    const surface = isHexColor(customDesign.surface)
+      ? expandHex(customDesign.surface)
+      : shiftHexLightness(bg, isDark ? 18 : -10);
+    const text =
+      isHexColor(customDesign.text) && contrastRatio(bg, customDesign.text) >= 4.5
+        ? expandHex(customDesign.text)
+        : isDark
+        ? '#F5F7FB'
+        : '#12151C';
+    const muted =
+      isHexColor(customDesign.muted) && contrastRatio(bg, customDesign.muted) >= 3.0
+        ? expandHex(customDesign.muted)
+        : isDark
+        ? '#A6B4C8'
+        : '#535D6C';
+
+    return {
+      ...base,
+      isDark,
+      bg,
+      bgSecondary,
+      bgGradient: isHexColor(customBg)
+        ? bg
+        : `linear-gradient(145deg, ${bg} 0%, ${bgSecondary} 100%)`,
+      surface,
+      surfaceBorder: isDark ? 'rgba(255,255,255,0.14)' : 'rgba(15,20,30,0.12)',
+      text,
+      muted,
+      accent,
+      accentSoft: hexAlpha(accent, isDark ? 0.17 : 0.12),
+      accentText: relativeLuminance(accent) > 0.45 ? '#0B111A' : '#FFFFFF',
+      font: customDesign.font || base.font,
+    };
+  }
+
   return {
     ...base,
     bg: customBg || base.bg,
     bgGradient: customBg ? customBg : base.bgGradient,
     accent: customAccent || base.accent,
+    accentSoft: isHexColor(customAccent) ? hexAlpha(customAccent, base.isDark ? 0.17 : 0.12) : base.accentSoft,
   };
 }
 
 /* ==========================================================================
-   2. Canva-Style Structured Slide -> SlideElement[] Compiler
+   2. Canva-Style Structured Slide -> SlideElement[] Compiler (Quote Removed, AI Images Built-In!)
    ========================================================================== */
 
 export interface AiSlideDraft {
-  layout?: SlideLayout;
+  layout?: SlideLayout | 'quote';
   eyebrow?: string;
   title: string;
   subtitle?: string;
@@ -198,10 +357,12 @@ export interface AiSlideDraft {
   metrics?: Array<{ value: string; label: string; note?: string }>;
   steps?: Array<{ step?: string; title: string; body: string }>;
   columns?: Array<{ title: string; points: string[] }>;
-  quote?: { text: string; author?: string };
   progressItems?: Array<{ label: string; value: number }>;
   callout?: string;
   notes?: string;
+  imagePrompt?: string;
+  imageUrl?: string;
+  imageSide?: 'left' | 'right';
 }
 
 function elId(prefix: string): string {
@@ -211,17 +372,240 @@ function elId(prefix: string): string {
 export function compileDraftToSlide(
   draft: AiSlideDraft,
   theme: SlideThemeId,
-  index: number
+  index: number,
+  customDesign?: CustomSlideDesign
 ): SlideData {
   const normTheme = normalizeSlideTheme(theme);
-  const pal = SLIDE_PALETTES[normTheme];
-  const layout: SlideLayout = draft.layout || (index === 0 ? 'hero' : 'content');
-  const elements: SlideElement[] = [];
-  const eyebrowText = (draft.eyebrow || (index === 0 ? 'PRESENTATION' : `0${index + 1}`)).slice(0, 40);
-  const cleanBullets = (draft.bullets || []).map((b) => b.trim()).filter(Boolean).slice(0, 6);
+  const pal = getSlidePalette(normTheme, undefined, undefined, customDesign);
 
-  if (layout === 'hero') {
-    // Decorative accent bar & subtle corner accent circle
+  // Gracefully map any deprecated legacy 'quote' layout to 'content'
+  let layout: SlideLayout =
+    draft.layout && draft.layout !== 'quote'
+      ? draft.layout
+      : index === 0
+      ? draft.imageUrl || draft.imagePrompt
+        ? 'visual_hero'
+        : 'hero'
+      : draft.imageUrl || draft.imagePrompt
+      ? 'visual_split'
+      : 'content';
+
+  // If image is attached on plain hero/content, upgrade to visual variant automatically
+  if (layout === 'hero' && (draft.imageUrl || draft.imagePrompt)) {
+    layout = 'visual_hero';
+  }
+
+  const elements: SlideElement[] = [];
+  const eyebrowText = (draft.eyebrow || (index === 0 ? 'PRESENTATION' : `SECTION ${String(index + 1).padStart(2, '0')}`)).slice(0, 42);
+  const cleanBullets = (draft.bullets || []).map((b) => b.trim()).filter(Boolean).slice(0, 5);
+
+  if (layout === 'visual_hero') {
+    elements.push(
+      {
+        id: elId('shp'),
+        kind: 'shape',
+        shapeType: 'circle',
+        x: 68,
+        y: -18,
+        w: 40,
+        h: 72,
+        zIndex: 1,
+        bgColor: pal.accent,
+        opacity: 0.14,
+      },
+      {
+        id: elId('shp'),
+        kind: 'shape',
+        shapeType: 'rect',
+        x: 5,
+        y: 9,
+        w: 7,
+        h: 1.2,
+        zIndex: 2,
+        bgColor: pal.accent,
+        borderRadius: 99,
+      },
+      {
+        id: elId('bdg'),
+        kind: 'badge',
+        x: 5,
+        y: 13.5,
+        w: 26,
+        h: 6.4,
+        zIndex: 3,
+        text: eyebrowText,
+        bgColor: pal.accentSoft,
+        textColor: pal.accent,
+        borderColor: pal.accent,
+        fontSize: 10,
+        fontWeight: 'bold',
+      },
+      {
+        id: elId('hdg'),
+        kind: 'heading',
+        x: 5,
+        y: 22.5,
+        w: 50,
+        h: 25,
+        zIndex: 4,
+        text: draft.title || 'Presentation Title',
+        textColor: pal.text,
+        fontSize: 32,
+        fontFamily: pal.font,
+        fontWeight: 'bold',
+        align: 'left',
+      },
+      {
+        id: elId('txt'),
+        kind: 'text',
+        x: 5,
+        y: 49,
+        w: 50,
+        h: 21,
+        zIndex: 4,
+        text: draft.subtitle || cleanBullets[0] || '',
+        textColor: pal.muted,
+        fontSize: 14,
+        fontFamily: pal.font,
+        align: 'left',
+      }
+    );
+
+    if (draft.callout || cleanBullets.length > 0) {
+      elements.push({
+        id: elId('crd'),
+        kind: 'card',
+        x: 5,
+        y: 73,
+        w: 49,
+        h: 17,
+        zIndex: 4,
+        label: eyebrowText,
+        text: draft.callout || cleanBullets.slice(0, 2).join(' · '),
+        bgColor: pal.surface,
+        borderColor: pal.surfaceBorder,
+        textColor: pal.text,
+        accentColor: pal.accent,
+        borderRadius: 14,
+        fontSize: 12,
+      });
+    }
+
+    // Framed visual panel on the right
+    elements.push({
+      id: elId('img'),
+      kind: 'image',
+      x: 57.5,
+      y: 10,
+      w: 37.5,
+      h: 80,
+      zIndex: 3,
+      imageUrl: draft.imageUrl || '',
+      imagePrompt: draft.imagePrompt || draft.title,
+      imageFit: 'cover',
+      borderRadius: 20,
+      borderColor: pal.surfaceBorder,
+    });
+  } else if (layout === 'visual_split') {
+    const imgLeft = draft.imageSide === 'left' || (draft.imageSide === undefined && index % 2 === 0);
+    const textX = imgLeft ? 48 : 5;
+    const imgX = imgLeft ? 5 : 54.5;
+
+    elements.push(
+      {
+        id: elId('img'),
+        kind: 'image',
+        x: imgX,
+        y: 11,
+        w: 40.5,
+        h: 78,
+        zIndex: 3,
+        imageUrl: draft.imageUrl || '',
+        imagePrompt: draft.imagePrompt || draft.title,
+        imageFit: 'cover',
+        borderRadius: 18,
+        borderColor: pal.surfaceBorder,
+      },
+      {
+        id: elId('bdg'),
+        kind: 'badge',
+        x: textX,
+        y: 11,
+        w: 24,
+        h: 6.4,
+        zIndex: 3,
+        text: eyebrowText,
+        bgColor: pal.accentSoft,
+        textColor: pal.accent,
+        borderColor: pal.accent,
+        fontSize: 10,
+        fontWeight: 'bold',
+      },
+      {
+        id: elId('hdg'),
+        kind: 'heading',
+        x: textX,
+        y: 20,
+        w: 46.5,
+        h: 17,
+        zIndex: 4,
+        text: draft.title,
+        textColor: pal.text,
+        fontSize: 25,
+        fontFamily: pal.font,
+        fontWeight: 'bold',
+      }
+    );
+
+    if (draft.subtitle) {
+      elements.push({
+        id: elId('txt'),
+        kind: 'text',
+        x: textX,
+        y: 37,
+        w: 46.5,
+        h: 9,
+        zIndex: 4,
+        text: draft.subtitle,
+        textColor: pal.muted,
+        fontSize: 13,
+      });
+    }
+
+    elements.push({
+      id: elId('bul'),
+      kind: 'bullets',
+      x: textX,
+      y: draft.subtitle ? 47 : 39,
+      w: 46.5,
+      h: draft.callout ? 28 : 42,
+      zIndex: 4,
+      bullets: cleanBullets.length > 0 ? cleanBullets.slice(0, 4) : [draft.subtitle || draft.title],
+      textColor: pal.text,
+      accentColor: pal.accent,
+      fontSize: 13.5,
+    });
+
+    if (draft.callout) {
+      elements.push({
+        id: elId('crd'),
+        kind: 'card',
+        x: textX,
+        y: 76,
+        w: 46.5,
+        h: 14,
+        zIndex: 4,
+        label: eyebrowText,
+        text: draft.callout,
+        bgColor: pal.surface,
+        borderColor: pal.surfaceBorder,
+        textColor: pal.text,
+        accentColor: pal.accent,
+        borderRadius: 14,
+        fontSize: 12,
+      });
+    }
+  } else if (layout === 'hero') {
     elements.push(
       {
         id: elId('shp'),
@@ -253,7 +637,7 @@ export function compileDraftToSlide(
         x: 6,
         y: 21,
         w: 28,
-        h: 7.5,
+        h: 7.2,
         zIndex: 3,
         text: eyebrowText,
         bgColor: pal.accentSoft,
@@ -281,7 +665,7 @@ export function compileDraftToSlide(
         id: elId('txt'),
         kind: 'text',
         x: 6,
-        y: 59,
+        y: 58,
         w: 72,
         h: 14,
         zIndex: 4,
@@ -297,9 +681,9 @@ export function compileDraftToSlide(
         id: elId('crd'),
         kind: 'card',
         x: 6,
-        y: 77,
-        w: 58,
-        h: 13,
+        y: 76,
+        w: 60,
+        h: 14,
         zIndex: 4,
         label: eyebrowText,
         text: draft.callout || cleanBullets.slice(0, 2).join(' · '),
@@ -332,7 +716,7 @@ export function compileDraftToSlide(
         x: 5,
         y: 7,
         w: 22,
-        h: 6.5,
+        h: 6.4,
         zIndex: 2,
         text: eyebrowText,
         bgColor: pal.accentSoft,
@@ -418,7 +802,7 @@ export function compileDraftToSlide(
         x: 5,
         y: 7,
         w: 22,
-        h: 6.5,
+        h: 6.4,
         zIndex: 2,
         text: eyebrowText,
         bgColor: pal.accentSoft,
@@ -498,7 +882,7 @@ export function compileDraftToSlide(
         x: 5,
         y: 7,
         w: 22,
-        h: 6.5,
+        h: 6.4,
         zIndex: 2,
         text: eyebrowText,
         bgColor: pal.accentSoft,
@@ -573,7 +957,7 @@ export function compileDraftToSlide(
         x: 5,
         y: 7,
         w: 22,
-        h: 6.5,
+        h: 6.4,
         zIndex: 2,
         text: eyebrowText,
         bgColor: pal.accentSoft,
@@ -623,9 +1007,9 @@ export function compileDraftToSlide(
           id: elId('bul'),
           kind: 'bullets',
           x: x + 3,
-          y: 46,
+          y: 47,
           w: 37.5,
-          h: 40,
+          h: 39,
           zIndex: 4,
           bullets: col.points.length > 0 ? col.points.slice(0, 5) : ['—'],
           textColor: pal.text,
@@ -634,63 +1018,6 @@ export function compileDraftToSlide(
         }
       );
     });
-  } else if (layout === 'quote') {
-    elements.push(
-      {
-        id: elId('shp'),
-        kind: 'shape',
-        shapeType: 'rect',
-        x: 10,
-        y: 20,
-        w: 1.2,
-        h: 56,
-        zIndex: 2,
-        bgColor: pal.accent,
-        borderRadius: 99,
-      },
-      {
-        id: elId('bdg'),
-        kind: 'badge',
-        x: 15,
-        y: 20,
-        w: 24,
-        h: 6.5,
-        zIndex: 3,
-        text: eyebrowText,
-        bgColor: pal.accentSoft,
-        textColor: pal.accent,
-        borderColor: pal.accent,
-        fontSize: 10,
-        fontWeight: 'bold',
-      },
-      {
-        id: elId('hdg'),
-        kind: 'heading',
-        x: 15,
-        y: 31,
-        w: 75,
-        h: 34,
-        zIndex: 4,
-        text: `“${draft.quote?.text || draft.title}”`,
-        textColor: pal.text,
-        fontSize: 28,
-        fontFamily: 'serif',
-        italic: true,
-        fontWeight: 'bold',
-      },
-      {
-        id: elId('txt'),
-        kind: 'text',
-        x: 15,
-        y: 68,
-        w: 70,
-        h: 10,
-        zIndex: 4,
-        text: draft.quote?.author ? `— ${draft.quote.author}` : draft.subtitle || '',
-        textColor: pal.muted,
-        fontSize: 15,
-      }
-    );
   } else if (layout === 'split') {
     elements.push(
       {
@@ -699,7 +1026,7 @@ export function compileDraftToSlide(
         x: 5,
         y: 8,
         w: 22,
-        h: 6.5,
+        h: 6.4,
         zIndex: 2,
         text: eyebrowText,
         bgColor: pal.accentSoft,
@@ -757,6 +1084,20 @@ export function compileDraftToSlide(
           fontSize: 13,
         });
       });
+    } else if (draft.imageUrl || draft.imagePrompt) {
+      elements.push({
+        id: elId('img'),
+        kind: 'image',
+        x: 57,
+        y: 13,
+        w: 38,
+        h: 74,
+        zIndex: 3,
+        imageUrl: draft.imageUrl || '',
+        imagePrompt: draft.imagePrompt || draft.title,
+        imageFit: 'cover',
+        borderRadius: 18,
+      });
     } else {
       elements.push({
         id: elId('crd'),
@@ -778,7 +1119,7 @@ export function compileDraftToSlide(
       });
     }
   } else {
-    // 'content' layout: crisp top accent, badge, headline, subtitle, structured bullets + optional callout
+    // 'content' layout: crisp top accent, headline, subtitle, structured bullets + optional callout/image
     elements.push(
       {
         id: elId('shp'),
@@ -821,12 +1162,13 @@ export function compileDraftToSlide(
         fontSize: 14,
       });
     }
+    const hasSide = Boolean(draft.callout || draft.imageUrl || draft.imagePrompt);
     elements.push({
       id: elId('bul'),
       kind: 'bullets',
       x: 5,
       y: draft.subtitle ? 34 : 28,
-      w: draft.callout ? 58 : 88,
+      w: hasSide ? 55 : 88,
       h: 56,
       zIndex: 4,
       bullets: cleanBullets.length > 0 ? cleanBullets : [draft.subtitle || draft.title],
@@ -834,13 +1176,27 @@ export function compileDraftToSlide(
       accentColor: pal.accent,
       fontSize: 15,
     });
-    if (draft.callout) {
+    if (draft.imageUrl || draft.imagePrompt) {
+      elements.push({
+        id: elId('img'),
+        kind: 'image',
+        x: 63,
+        y: draft.subtitle ? 34 : 28,
+        w: 32,
+        h: 54,
+        zIndex: 4,
+        imageUrl: draft.imageUrl || '',
+        imagePrompt: draft.imagePrompt || draft.title,
+        imageFit: 'cover',
+        borderRadius: 16,
+      });
+    } else if (draft.callout) {
       elements.push({
         id: elId('crd'),
         kind: 'card',
-        x: 66,
+        x: 64,
         y: draft.subtitle ? 34 : 28,
-        w: 29,
+        w: 31,
         h: 52,
         zIndex: 4,
         value: '★',
@@ -865,6 +1221,8 @@ export function compileDraftToSlide(
     layout,
     eyebrow: eyebrowText,
     notes: draft.notes || '',
+    customDesign,
+    imagePrompt: draft.imagePrompt,
     elements,
   };
 }
@@ -884,9 +1242,11 @@ export function ensureSlideElements(slide: SlideData, index = 0): SlideData {
       subtitle: slide.subtitle,
       bullets: slide.bullets,
       notes: slide.notes,
+      imagePrompt: slide.imagePrompt,
     },
     slide.theme,
-    index
+    index,
+    slide.customDesign
   );
   return {
     ...compiled,
@@ -931,6 +1291,7 @@ export function applyThemeToSlide(slide: SlideData, nextTheme: SlideThemeId): Sl
     theme: normTheme,
     bgColor: undefined,
     accentColor: undefined,
+    customDesign: undefined,
     elements: nextElements,
   };
 }

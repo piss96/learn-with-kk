@@ -2,6 +2,7 @@ import type {
   AiEngineStatus,
   CellNumFormat,
   CellStyle,
+  CustomSlideDesign,
   FunAbcdQuestion,
   FunGamePack,
   FunMemoryPair,
@@ -11,6 +12,10 @@ import type {
   LessonFocus,
   OfficeDocument,
   OfficeFormat,
+  PosterAspectRatio,
+  PosterData,
+  PosterLayoutId,
+  PosterThemeId,
   SheetData,
   SheetKpi,
   SheetTab,
@@ -23,24 +28,29 @@ import type {
   WordThemeId,
 } from '../types/app';
 import { buildLanguageDirective, detectPromptLanguage } from '../utils/detectLanguage';
+import { generateAiVisual, getApiClientToken, setApiClientToken } from './aiImageService';
 import {
   buildDefaultRowStyles,
   compileDraftToSlide,
   ensureSheetTabs,
   ensureSlideElements,
   ensureWordBlocks,
+  getSlidePalette,
   normalizeSlideTheme,
+  sanitizeCustomDesign,
   SHEET_PALETTES,
   WORD_PALETTES,
   wordBlocksToHtml,
   type AiSlideDraft,
 } from './officeThemes';
+import { compilePosterDraft, POSTER_PALETTES, type AiPosterDraft } from './posterThemes';
 
-export const CLOUDFLARE_MODEL_ID = '@cf/openai/gpt-oss-120b';
+export const CLOUDFLARE_MODEL_ID = '@cf/deepseek-ai/deepseek-v4.1-flash-1214';
+export const PUTER_PRIMARY_MODEL = 'openai/gpt-5.5';
 export const PUTER_FALLBACK_MODEL = 'google/gemini-3.8-flash';
 const PUTER_SCRIPT_URL = 'https://js.puter.com/v2/';
 
-type AiTaskType = 'office' | 'lesson' | 'fun' | 'homework' | 'general';
+type AiTaskType = 'office' | 'poster' | 'lesson' | 'fun' | 'homework' | 'general';
 
 interface PuterWindow extends Window {
   puter?: {
@@ -52,7 +62,7 @@ interface PuterWindow extends Window {
 
 let puterLoadPromise: Promise<void> | null = null;
 let cloudflareAvailable: boolean | null = null;
-let activeCloudLabel = 'GPT-OSS 120B · Gemma 4 26B (Cloudflare Edge)';
+let activeCloudLabel = 'DeepSeek V4.1 552B · GPT-OSS 120B · Qwen 3.8 (Cloudflare Edge)';
 let activeCloudModelId = CLOUDFLARE_MODEL_ID;
 
 export function getInitialAiStatus(): AiEngineStatus {
@@ -75,15 +85,20 @@ export async function probeCloudAiStatus(onStatus: (status: AiEngineStatus) => v
           ok?: boolean;
           model?: string;
           modelLabel?: string;
+          clientToken?: string;
         };
+        if (data.clientToken) {
+          setApiClientToken(data.clientToken);
+        }
         if (data.ok) {
           cloudflareAvailable = true;
-          activeCloudLabel = data.modelLabel || 'GPT-OSS 120B · Gemma 4 26B (Cloudflare Edge)';
+          activeCloudLabel =
+            data.modelLabel || 'DeepSeek V4.1 552B · GPT-OSS 120B · Qwen 3.8 (Cloudflare Edge)';
           activeCloudModelId = data.model || CLOUDFLARE_MODEL_ID;
           onStatus({
             phase: 'ready',
             backend: 'cloudflare',
-            statusText: 'Instant cloud GPU inference — zero local downloads.',
+            statusText: 'Instant cloud GPU inference + FLUX.2 AI image studio — zero local downloads.',
             modelId: activeCloudModelId,
             modelLabel: activeCloudLabel,
           });
@@ -96,13 +111,13 @@ export async function probeCloudAiStatus(onStatus: (status: AiEngineStatus) => v
   }
 
   cloudflareAvailable = false;
-  activeCloudLabel = 'Gemini 3.8 Flash (Puter Cloud)';
-  activeCloudModelId = PUTER_FALLBACK_MODEL;
+  activeCloudLabel = 'GPT-5.5 · Gemini 3.8 Flash (Puter Cloud)';
+  activeCloudModelId = PUTER_PRIMARY_MODEL;
   onStatus({
     phase: 'ready',
     backend: 'puter',
     statusText: 'Cloud AI standby via Puter Serverless (zero download, runs remotely).',
-    modelId: PUTER_FALLBACK_MODEL,
+    modelId: PUTER_PRIMARY_MODEL,
     modelLabel: activeCloudLabel,
   });
 }
@@ -169,9 +184,13 @@ async function runViaCloudflareApi(params: {
   maxTokens: number;
   taskType: AiTaskType;
 }): Promise<{ text: string; modelLabel: string }> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const token = getApiClientToken();
+  if (token) headers['X-KK-Client-Token'] = token;
+
   const res = await fetch('/api/ai', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({
       systemPrompt: params.systemPrompt,
       userPrompt: params.userPrompt,
@@ -198,7 +217,7 @@ async function runViaCloudflareApi(params: {
 
   return {
     text: data.text.trim(),
-    modelLabel: data.modelLabel || 'GPT-OSS 120B (Cloudflare Edge)',
+    modelLabel: data.modelLabel || 'DeepSeek V4.1 552B · GPT-OSS 120B (Cloudflare Edge)',
   };
 }
 
@@ -213,39 +232,53 @@ async function runViaPuterCloud(params: {
     throw new Error('Puter Cloud AI is unavailable in this browser.');
   }
 
-  let response: unknown;
-  if (params.imageDataUrl) {
-    const combinedPrompt = `${params.systemPrompt}\n\n${params.userPrompt}`;
-    response = await puterAi.chat(combinedPrompt, params.imageDataUrl, {
-      model: PUTER_FALLBACK_MODEL,
-      normalize: true,
-    });
-  } else {
-    response = await puterAi.chat(
-      [
-        { role: 'system', content: params.systemPrompt },
-        { role: 'user', content: params.userPrompt },
-      ],
-      {
-        model: PUTER_FALLBACK_MODEL,
-        normalize: true,
+  const modelsToTry = params.imageDataUrl
+    ? [
+        { id: PUTER_FALLBACK_MODEL, label: 'Gemini 3.8 Flash Vision (Puter Cloud)' },
+        { id: PUTER_PRIMARY_MODEL, label: 'GPT-5.5 Vision (Puter Cloud)' },
+      ]
+    : [
+        { id: PUTER_PRIMARY_MODEL, label: 'GPT-5.5 (Puter Cloud)' },
+        { id: PUTER_FALLBACK_MODEL, label: 'Gemini 3.8 Flash (Puter Cloud)' },
+      ];
+
+  let lastErr = '';
+  for (const cand of modelsToTry) {
+    try {
+      let response: unknown;
+      if (params.imageDataUrl) {
+        const combinedPrompt = `${params.systemPrompt}\n\n${params.userPrompt}`;
+        response = await puterAi.chat(combinedPrompt, params.imageDataUrl, {
+          model: cand.id,
+          normalize: true,
+        });
+      } else {
+        response = await puterAi.chat(
+          [
+            { role: 'system', content: params.systemPrompt },
+            { role: 'user', content: params.userPrompt },
+          ],
+          {
+            model: cand.id,
+            normalize: true,
+          }
+        );
       }
-    );
+
+      const text = extractPuterResponseText(response)
+        .replace(/<think>[\s\S]*?<\/think>/gi, '')
+        .replace(/<thought>[\s\S]*?<\/thought>/gi, '')
+        .trim();
+
+      if (text) {
+        return { text, modelLabel: cand.label };
+      }
+    } catch (err) {
+      lastErr = err instanceof Error ? err.message : String(err);
+    }
   }
 
-  const text = extractPuterResponseText(response)
-    .replace(/<think>[\s\S]*?<\/think>/gi, '')
-    .replace(/<thought>[\s\S]*?<\/thought>/gi, '')
-    .trim();
-
-  if (!text) {
-    throw new Error('Puter Cloud returned an empty response.');
-  }
-
-  return {
-    text,
-    modelLabel: 'Gemini 3.8 Flash (Puter Cloud)',
-  };
+  throw new Error(lastErr || 'Puter Cloud returned an empty response.');
 }
 
 async function runCloudAiInference(params: {
@@ -263,16 +296,18 @@ async function runCloudAiInference(params: {
     statusText:
       preferredBackend === 'cloudflare'
         ? params.imageDataUrl
-          ? 'Analyzing image on Cloudflare Edge (Gemma 4 26B Vision)...'
+          ? 'Analyzing image on Cloudflare Edge (DeepSeek V4.1 / Qwen 3.8 Vision)...'
           : params.taskType === 'fun'
-          ? 'Generating on Cloudflare Edge (Gemma 4 26B)...'
-          : 'Designing & thinking on Cloudflare Edge (GPT-OSS 120B)...'
-        : 'Running on Puter Cloud (Gemini 3.8 Flash)...',
-    modelId: preferredBackend === 'cloudflare' ? activeCloudModelId : PUTER_FALLBACK_MODEL,
-    modelLabel: preferredBackend === 'cloudflare' ? activeCloudLabel : 'Gemini 3.8 Flash (Puter Cloud)',
+          ? 'Generating game pack on Cloudflare Edge (Gemma 4 26B)...'
+          : params.taskType === 'poster'
+          ? 'Art-directing poster layout & visuals on Cloudflare Edge...'
+          : 'Designing & reasoning on Cloudflare Edge (DeepSeek V4.1 · GPT-OSS 120B)...'
+        : 'Running on Puter Cloud (GPT-5.5 · Gemini 3.8 Flash)...',
+    modelId: preferredBackend === 'cloudflare' ? activeCloudModelId : PUTER_PRIMARY_MODEL,
+    modelLabel: preferredBackend === 'cloudflare' ? activeCloudLabel : 'GPT-5.5 · Gemini 3.8 Flash (Puter Cloud)',
   });
 
-  // 1. Primary: Cloudflare Pages Function smart router (GPT-OSS 120B / Gemma 4 26B / Qwen 3.8 27B)
+  // 1. Primary: Cloudflare Pages Function stronger router
   let cfError = '';
   if (cloudflareAvailable !== false) {
     try {
@@ -282,7 +317,7 @@ async function runCloudAiInference(params: {
       params.onStatus({
         phase: 'ready',
         backend: 'cloudflare',
-        statusText: 'Instant cloud GPU inference — zero local downloads.',
+        statusText: 'Instant cloud GPU inference + FLUX.2 AI image studio — zero local downloads.',
         modelId: activeCloudModelId,
         modelLabel: result.modelLabel,
       });
@@ -295,21 +330,21 @@ async function runCloudAiInference(params: {
     }
   }
 
-  // 2. Automatic Cloud Backup: Puter Cloud AI (Gemini 3.8 Flash)
+  // 2. Automatic Cloud Backup: Puter Cloud AI (GPT-5.5 -> Gemini 3.8 Flash)
   try {
     params.onStatus({
       phase: 'running',
       backend: 'puter',
-      statusText: 'Routing via Puter Cloud backup (Gemini 3.8 Flash)...',
-      modelId: PUTER_FALLBACK_MODEL,
-      modelLabel: 'Gemini 3.8 Flash (Puter Cloud)',
+      statusText: 'Routing via Puter Cloud backup (GPT-5.5 · Gemini 3.8 Flash)...',
+      modelId: PUTER_PRIMARY_MODEL,
+      modelLabel: 'GPT-5.5 (Puter Cloud)',
     });
     const backup = await runViaPuterCloud(params);
     params.onStatus({
       phase: 'ready',
       backend: 'puter',
       statusText: 'Connected via Puter Cloud backup — zero local downloads.',
-      modelId: PUTER_FALLBACK_MODEL,
+      modelId: PUTER_PRIMARY_MODEL,
       modelLabel: backup.modelLabel,
     });
     return backup;
@@ -347,7 +382,6 @@ function extractJsonObject(raw: string): Record<string, unknown> | null {
   try {
     return JSON.parse(candidate) as Record<string, unknown>;
   } catch {
-    // Try stripping trailing commas before } or ]
     try {
       const repaired = candidate.replace(/,\s*([}\]])/g, '$1');
       return JSON.parse(repaired) as Record<string, unknown>;
@@ -377,42 +411,79 @@ function guessSlideThemeFromPrompt(prompt: string): SlideThemeId {
   if (/game|music|future|innovation|sáng tạo|âm nhạc|tương lai/.test(p)) {
     return 'midnight';
   }
+  if (/minimal|clean|white|apple|swiss|tối giản|trắng/.test(p)) {
+    return 'minimal';
+  }
   return 'obsidian';
 }
 
-function parseRichSlidesFromAi(raw: string, fallbackTitle: string, prompt: string): {
+function guessPosterThemeFromPrompt(prompt: string): PosterThemeId {
+  const p = prompt.toLowerCase();
+  if (/neon|cyber|concert|music|dj|gaming|tech|ai|futuristic|âm nhạc|công nghệ/.test(p)) return 'neon_pulse';
+  if (/coffee|food|cafe|bakery|restaurant|travel|autumn|cà phê|ẩm thực|du lịch/.test(p)) return 'sunset_terracotta';
+  if (/eco|nature|plant|green|organic|wellness|yoga|môi trường|thiên nhiên|xanh/.test(p)) return 'botanical_fresh';
+  if (/gallery|museum|art|book|fashion|wedding|lịch sử|nghệ thuật|triển lãm/.test(p)) return 'ivory_gallery';
+  if (/sale|minimal|modern|swiss|design|khai trương|tối giản/.test(p)) return 'swiss_bold';
+  if (/film|movie|cinema|ocean|night|điện ảnh|đại dương/.test(p)) return 'ocean_cinema';
+  if (/luxury|gala|award|science|hội thảo/.test(p)) return 'midnight_gold';
+  return 'editorial_dark';
+}
+
+function parseRichSlidesFromAi(
+  raw: string,
+  fallbackTitle: string,
+  prompt: string,
+  includeImages: boolean
+): {
   deckTitle: string;
   slides: SlideData[];
+  customDesign?: CustomSlideDesign;
 } {
   const parsed = extractJsonObject(raw);
+  // Quote layout intentionally removed — replaced with visual_hero and visual_split
   const validLayouts = new Set<SlideLayout>([
     'hero',
+    'visual_hero',
+    'visual_split',
     'split',
     'cards',
     'metrics',
     'timeline',
     'comparison',
-    'quote',
     'content',
   ]);
 
   if (parsed && Array.isArray(parsed.slides) && parsed.slides.length > 0) {
-    const rawTheme = typeof parsed.theme === 'string' ? (parsed.theme as SlideThemeId) : guessSlideThemeFromPrompt(prompt);
+    const rawTheme =
+      typeof parsed.theme === 'string' ? (parsed.theme as SlideThemeId) : guessSlideThemeFromPrompt(prompt);
     const theme = normalizeSlideTheme(rawTheme);
+    const customDesign = sanitizeCustomDesign(parsed.customDesign);
     const deckTitle =
       typeof parsed.deckTitle === 'string' && parsed.deckTitle.trim()
         ? parsed.deckTitle.trim().slice(0, 64)
         : fallbackTitle;
 
-    const slides: SlideData[] = parsed.slides.slice(0, 10).map((item, idx) => {
+    const slides: SlideData[] = parsed.slides.slice(0, 12).map((item, idx) => {
       const obj = (item || {}) as Record<string, unknown>;
-      const requestedLayout = typeof obj.layout === 'string' ? (obj.layout as SlideLayout) : undefined;
-      const layout: SlideLayout =
-        requestedLayout && validLayouts.has(requestedLayout)
-          ? requestedLayout
-          : idx === 0
-          ? 'hero'
-          : 'content';
+      const requestedLayout = typeof obj.layout === 'string' ? obj.layout : undefined;
+      const imagePrompt =
+        includeImages && typeof obj.imagePrompt === 'string' && obj.imagePrompt.trim().length > 3
+          ? obj.imagePrompt.trim().slice(0, 320)
+          : undefined;
+
+      // Never allow 'quote' layout; map it to 'visual_split' or 'cards'
+      let layout: SlideLayout;
+      if (requestedLayout && validLayouts.has(requestedLayout as SlideLayout)) {
+        layout = requestedLayout as SlideLayout;
+      } else if (requestedLayout === 'quote') {
+        layout = imagePrompt ? 'visual_split' : 'cards';
+      } else if (idx === 0) {
+        layout = imagePrompt ? 'visual_hero' : 'hero';
+      } else {
+        layout = imagePrompt ? 'visual_split' : 'content';
+      }
+
+      const imageSide = obj.imageSide === 'left' || obj.imageSide === 'right' ? obj.imageSide : undefined;
 
       const draft: AiSlideDraft = {
         layout,
@@ -467,13 +538,6 @@ function parseRichSlidesFromAi(raw: string, fallbackTitle: string, prompt: strin
               })
               .filter((c) => c.title || c.points.length > 0)
           : undefined,
-        quote:
-          obj.quote && typeof obj.quote === 'object'
-            ? {
-                text: String((obj.quote as Record<string, unknown>).text || '').trim(),
-                author: String((obj.quote as Record<string, unknown>).author || '').trim(),
-              }
-            : undefined,
         progressItems: Array.isArray(obj.progressItems)
           ? obj.progressItems
               .map((pi) => {
@@ -487,17 +551,19 @@ function parseRichSlidesFromAi(raw: string, fallbackTitle: string, prompt: strin
           : undefined,
         callout: typeof obj.callout === 'string' ? obj.callout.trim() : undefined,
         notes: typeof obj.notes === 'string' ? obj.notes.trim() : undefined,
+        imagePrompt,
+        imageSide,
       };
 
-      return compileDraftToSlide(draft, theme, idx);
+      return compileDraftToSlide(draft, theme, idx, customDesign);
     });
 
     if (slides.length > 0) {
-      return { deckTitle, slides };
+      return { deckTitle, slides, customDesign };
     }
   }
 
-  // Fallback markdown parser -> still compiled into rich Canva SlideElement[]!
+  // Fallback markdown parser -> still compiled into rich Canva SlideElement[] with image slots
   const theme = guessSlideThemeFromPrompt(prompt);
   const lines = stripCodeFences(raw)
     .split(/\r?\n/)
@@ -533,15 +599,30 @@ function parseRichSlidesFromAi(raw: string, fallbackTitle: string, prompt: strin
   }
   if (current) drafts.push(current);
 
-  const cycleLayouts: SlideLayout[] = ['hero', 'cards', 'split', 'metrics', 'timeline', 'content'];
+  const cycleLayouts: SlideLayout[] = ['visual_hero', 'cards', 'visual_split', 'metrics', 'timeline', 'comparison'];
   const slides =
     drafts.length > 0
-      ? drafts.slice(0, 8).map((d, idx) =>
-          compileDraftToSlide({ ...d, layout: cycleLayouts[idx % cycleLayouts.length] }, theme, idx)
-        )
+      ? drafts.slice(0, 8).map((d, idx) => {
+          const lay = cycleLayouts[idx % cycleLayouts.length];
+          const needsImg = includeImages && (lay === 'visual_hero' || lay === 'visual_split');
+          return compileDraftToSlide(
+            {
+              ...d,
+              layout: lay,
+              imagePrompt: needsImg ? `${d.title}, editorial photography illustration for presentation` : undefined,
+            },
+            theme,
+            idx
+          );
+        })
       : [
           compileDraftToSlide(
-            { layout: 'hero', title: fallbackTitle, subtitle: raw.slice(0, 180) || fallbackTitle },
+            {
+              layout: includeImages ? 'visual_hero' : 'hero',
+              title: fallbackTitle,
+              subtitle: raw.slice(0, 180) || fallbackTitle,
+              imagePrompt: includeImages ? `${fallbackTitle}, sleek modern editorial visual` : undefined,
+            },
             theme,
             0
           ),
@@ -550,13 +631,181 @@ function parseRichSlidesFromAi(raw: string, fallbackTitle: string, prompt: strin
   return { deckTitle: slides[0]?.title?.slice(0, 60) || fallbackTitle, slides };
 }
 
+/**
+ * Populates AI-generated images into any slide image element that has an `imagePrompt`
+ * and is missing `imageUrl` (up to 4 visuals per deck in parallel for fast responsiveness).
+ */
+async function populateSlideAiImages(
+  slides: SlideData[],
+  onStatus: (status: AiEngineStatus) => void,
+  maxImages = 4
+): Promise<SlideData[]> {
+  // Collect target (slideIndex, elementId, prompt)
+  const targets: Array<{ slideIdx: number; elId: string; prompt: string; isHero: boolean }> = [];
+  slides.forEach((sl, sIdx) => {
+    for (const el of sl.elements || []) {
+      if (el.kind === 'image' && !el.imageUrl && (el.imagePrompt || sl.imagePrompt)) {
+        if (targets.length < maxImages) {
+          targets.push({
+            slideIdx: sIdx,
+            elId: el.id,
+            prompt: el.imagePrompt || sl.imagePrompt || sl.title,
+            isHero: sl.layout === 'visual_hero',
+          });
+        }
+      }
+    }
+  });
+
+  if (targets.length === 0) return slides;
+
+  let completed = 0;
+  onStatus({
+    phase: 'running',
+    backend: cloudflareAvailable === false ? 'puter' : 'cloudflare',
+    statusText: `Generating AI visuals for slides (0/${targets.length})...`,
+    modelId: activeCloudModelId,
+    modelLabel: 'FLUX.2 Klein 4B · Slide Visuals',
+  });
+
+  const generatedMap = new Map<string, string>();
+  await Promise.all(
+    targets.map(async (item) => {
+      const sl = slides[item.slideIdx];
+      const pal = getSlidePalette(sl.theme, sl.accentColor, sl.bgColor, sl.customDesign);
+      const res = await generateAiVisual({
+        prompt: item.prompt,
+        aspectRatio: item.isHero ? '4:3' : '4:3',
+        qualityMode: 'slide',
+        palette: {
+          bg: pal.bg,
+          accent: pal.accent,
+          secondary: pal.bgSecondary,
+          isDark: pal.isDark,
+        },
+      });
+      generatedMap.set(`${item.slideIdx}:${item.elId}`, res.imageDataUrl);
+      completed += 1;
+      onStatus({
+        phase: 'running',
+        backend: res.source === 'cloudflare' ? 'cloudflare' : res.source === 'puter' ? 'puter' : 'cloudflare',
+        statusText: `Inserting AI images into presentation (${completed}/${targets.length})...`,
+        modelId: activeCloudModelId,
+        modelLabel: res.modelLabel,
+      });
+    })
+  );
+
+  onStatus({
+    phase: 'ready',
+    backend: cloudflareAvailable === false ? 'puter' : 'cloudflare',
+    statusText: 'Presentation & AI visuals ready — click any image to replace or regenerate.',
+    modelId: activeCloudModelId,
+    modelLabel: activeCloudLabel,
+  });
+
+  return slides.map((sl, sIdx) => ({
+    ...sl,
+    elements: (sl.elements || []).map((el) => {
+      const url = generatedMap.get(`${sIdx}:${el.id}`);
+      return url ? { ...el, imageUrl: url } : el;
+    }),
+  }));
+}
+
+function parsePosterFromAi(
+  raw: string,
+  fallbackTitle: string,
+  prompt: string,
+  ratio: PosterAspectRatio
+): { title: string; draft: AiPosterDraft } {
+  const parsed = extractJsonObject(raw);
+  const validLayouts = new Set<PosterLayoutId>([
+    'hero_bleed',
+    'editorial_split',
+    'framed_showcase',
+    'bold_type',
+  ]);
+
+  if (parsed && typeof parsed.headline === 'string' && parsed.headline.trim()) {
+    const rawTheme =
+      typeof parsed.theme === 'string' && parsed.theme in POSTER_PALETTES
+        ? (parsed.theme as PosterThemeId)
+        : guessPosterThemeFromPrompt(prompt);
+    const rawLayout =
+      typeof parsed.layout === 'string' && validLayouts.has(parsed.layout as PosterLayoutId)
+        ? (parsed.layout as PosterLayoutId)
+        : 'hero_bleed';
+
+    const title =
+      typeof parsed.posterTitle === 'string' && parsed.posterTitle.trim()
+        ? parsed.posterTitle.trim().slice(0, 56)
+        : parsed.headline.trim().slice(0, 56);
+
+    const draft: AiPosterDraft = {
+      theme: rawTheme,
+      layout: rawLayout,
+      badge: typeof parsed.badge === 'string' ? parsed.badge.trim().slice(0, 34) : 'FEATURED',
+      headline: parsed.headline.trim().slice(0, 90),
+      subtitle: typeof parsed.subtitle === 'string' ? parsed.subtitle.trim().slice(0, 160) : '',
+      detailsTitle: typeof parsed.detailsTitle === 'string' ? parsed.detailsTitle.trim().slice(0, 36) : '',
+      detailsBody: typeof parsed.detailsBody === 'string' ? parsed.detailsBody.trim().slice(0, 140) : '',
+      ctaText: typeof parsed.ctaText === 'string' ? parsed.ctaText.trim().slice(0, 34) : '',
+      backgroundImagePrompt:
+        typeof parsed.backgroundImagePrompt === 'string' && parsed.backgroundImagePrompt.trim()
+          ? parsed.backgroundImagePrompt.trim().slice(0, 420)
+          : `${parsed.headline.trim()}, high-craft editorial poster photography, clean composition`,
+      featureImagePrompt:
+        typeof parsed.featureImagePrompt === 'string' && parsed.featureImagePrompt.trim()
+          ? parsed.featureImagePrompt.trim().slice(0, 420)
+          : undefined,
+      bgColor: typeof parsed.bgColor === 'string' && /^#[0-9a-f]{6}$/i.test(parsed.bgColor) ? parsed.bgColor : undefined,
+      bgSecondary:
+        typeof parsed.bgSecondary === 'string' && /^#[0-9a-f]{6}$/i.test(parsed.bgSecondary)
+          ? parsed.bgSecondary
+          : undefined,
+      accentColor:
+        typeof parsed.accentColor === 'string' && /^#[0-9a-f]{6}$/i.test(parsed.accentColor)
+          ? parsed.accentColor
+          : undefined,
+    };
+
+    return { title, draft };
+  }
+
+  // Fallback parser
+  const theme = guessPosterThemeFromPrompt(prompt);
+  const cleanLines = stripCodeFences(raw)
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^#+\s*/, '').replace(/\*\*/g, '').trim())
+    .filter(Boolean);
+
+  return {
+    title: fallbackTitle,
+    draft: {
+      theme,
+      layout: ratio === '16:9' ? 'editorial_split' : 'hero_bleed',
+      badge: 'POSTER',
+      headline: cleanLines[0]?.slice(0, 80) || fallbackTitle,
+      subtitle: cleanLines[1]?.slice(0, 140) || prompt.slice(0, 120),
+      detailsTitle: 'HIGHLIGHTS',
+      detailsBody: cleanLines[2]?.slice(0, 120) || '',
+      ctaText: 'EXPLORE NOW',
+      backgroundImagePrompt: `${fallbackTitle}, vivid graphic poster artwork, dramatic editorial lighting, clean negative space`,
+    },
+  };
+}
+
 function parseRichWordFromAi(raw: string, fallbackTitle: string): {
   title: string;
   word: WordDocData;
 } {
   const parsed = extractJsonObject(raw);
   if (parsed && Array.isArray(parsed.blocks) && parsed.blocks.length > 0) {
-    const rawTheme = typeof parsed.theme === 'string' && parsed.theme in WORD_PALETTES ? (parsed.theme as WordThemeId) : 'executive';
+    const rawTheme =
+      typeof parsed.theme === 'string' && parsed.theme in WORD_PALETTES
+        ? (parsed.theme as WordThemeId)
+        : 'executive';
     const docTitle =
       typeof parsed.docTitle === 'string' && parsed.docTitle.trim() ? parsed.docTitle.trim() : fallbackTitle;
     const docSubtitle = typeof parsed.docSubtitle === 'string' ? parsed.docSubtitle.trim() : '';
@@ -712,7 +961,10 @@ function parseRichSheetFromAi(raw: string, fallbackTitle: string): {
         return padded.slice(0, maxCols);
       });
 
-      const themeRaw = typeof parsed.theme === 'string' && parsed.theme in SHEET_PALETTES ? (parsed.theme as SheetThemeId) : 'emerald';
+      const themeRaw =
+        typeof parsed.theme === 'string' && parsed.theme in SHEET_PALETTES
+          ? (parsed.theme as SheetThemeId)
+          : 'emerald';
       const sheetName =
         typeof parsed.sheetName === 'string' && parsed.sheetName.trim()
           ? parsed.sheetName.trim().slice(0, 28)
@@ -724,7 +976,9 @@ function parseRichSheetFromAi(raw: string, fallbackTitle: string): {
 
       const styles: Record<string, CellStyle> = buildDefaultRowStyles(rows, totalRowIndex);
       const colFormats = Array.isArray(parsed.columnFormats)
-        ? parsed.columnFormats.map((f) => (validFormats.has(String(f) as CellNumFormat) ? (String(f) as CellNumFormat) : 'auto'))
+        ? parsed.columnFormats.map((f) =>
+            validFormats.has(String(f) as CellNumFormat) ? (String(f) as CellNumFormat) : 'auto'
+          )
         : [];
 
       for (let r = 1; r < rows.length; r++) {
@@ -855,6 +1109,7 @@ function serializeDocumentForAiEdit(doc: OfficeDocument): string {
             if (el.kind === 'card') return `* ${el.label || ''}: ${el.text || ''}`;
             if (el.kind === 'metric') return `* KPI ${el.value || ''} (${el.label || ''}): ${el.text || ''}`;
             if (el.kind === 'progress') return `* Progress ${el.label || ''}: ${el.value || ''}%`;
+            if (el.kind === 'image') return `[IMAGE: ${el.imagePrompt || 'attached visual'}]`;
             return '';
           })
           .filter(Boolean)
@@ -862,7 +1117,24 @@ function serializeDocumentForAiEdit(doc: OfficeDocument): string {
         return `Slide ${idx + 1} (layout: ${sl.layout || 'content'}, theme: ${sl.theme}):\n${texts}`;
       })
       .join('\n\n')
-      .slice(0, 6000);
+      .slice(0, 6500);
+  }
+  if (doc.format === 'poster' && doc.poster) {
+    const p = doc.poster;
+    const parts = [
+      `Aspect Ratio: ${p.aspectRatio}, Theme: ${p.theme}, Layout: ${p.layout || 'hero_bleed'}`,
+      p.backgroundImagePrompt ? `Background Image Prompt: ${p.backgroundImagePrompt}` : '',
+      ...(p.elements || []).map((el) => {
+        if (el.kind === 'badge') return `Badge: ${el.text || ''}`;
+        if (el.kind === 'heading') return `Headline: ${el.text || ''}`;
+        if (el.kind === 'text') return `Subtitle/Text: ${el.text || ''}`;
+        if (el.kind === 'card') return `Card (${el.label || ''}): ${el.text || ''}`;
+        if (el.kind === 'cta') return `CTA: ${el.text || ''}`;
+        if (el.kind === 'image') return `Feature Image Prompt: ${el.imagePrompt || 'photo'}`;
+        return '';
+      }),
+    ].filter(Boolean);
+    return parts.join('\n');
   }
   if (doc.format === 'docx') {
     const word = ensureWordBlocks(doc.word, doc.title);
@@ -891,53 +1163,149 @@ function serializeDocumentForAiEdit(doc: OfficeDocument): string {
 }
 
 /* --------------------------------------------------------------------------
-   1. Aesthetic Prompt-Driven Office Generation & Editing
+   1. Aesthetic Prompt-Driven Office Generation & Editing (PPTX + Poster + DOCX + XLSX)
    -------------------------------------------------------------------------- */
 
-export async function generateOfficeDocWithAi(params: {
+export interface GenerateOfficeOptions {
   format: OfficeFormat;
   prompt: string;
+  designPrompt?: string;
+  slideCount?: number;
+  includeImages?: boolean;
+  posterAspectRatio?: PosterAspectRatio;
   lang: Language;
   onStatus: (status: AiEngineStatus) => void;
-}): Promise<OfficeDocument> {
-  const { format, prompt, lang, onStatus } = params;
-  const targetLang = detectPromptLanguage(prompt, lang);
+}
+
+export async function generateOfficeDocWithAi(params: GenerateOfficeOptions): Promise<OfficeDocument> {
+  const {
+    format,
+    prompt,
+    designPrompt,
+    slideCount,
+    includeImages = true,
+    posterAspectRatio = '9:16',
+    lang,
+    onStatus,
+  } = params;
+
+  const combinedForLang = `${prompt} ${designPrompt || ''}`.trim();
+  const targetLang = detectPromptLanguage(combinedForLang, lang);
   const langRule = buildLanguageDirective(targetLang);
 
-  let systemPrompt = '';
-  if (format === 'pptx') {
-    systemPrompt = `You are an elite presentation designer (Canva / Apple Keynote quality) for KK Studio.
-${langRule}
-Design a visually rich, cohesive 6-slide presentation tailored specifically to the user's prompt.
-Pick the visual theme that best matches the subject mood from:
-"obsidian" (tech/startup/bold dark), "editorial" (literature/history/art/warm ivory), "ocean" (AI/science/data/engineering dark blue), "botanical" (nature/ecology/health fresh green), "slate" (business/finance/executive), "terracotta" (travel/food/culture warm sand), "midnight" (gaming/space/innovation dark mint), "minimal" (clean modern academic white).
+  // Detect requested slide count in prompt if user didn't pick an explicit number
+  const countFromPrompt = (() => {
+    const m = combinedForLang.match(/\b(\d{1,2})\s*(?:slides?|trang|mục)\b/i);
+    if (!m) return undefined;
+    const n = parseInt(m[1], 10);
+    return n >= 4 && n <= 12 ? n : undefined;
+  })();
+  const desiredSlides = slideCount && slideCount >= 4 && slideCount <= 12 ? slideCount : countFromPrompt || 7;
 
-Use a RICH VARIETY of layouts across slides — NEVER repeat the same plain bullet list on every slide!
-Available slide layouts:
-- "hero" (slide 1 cover: eyebrow, big title, subtitle, callout)
-- "cards" (3 or 4 cards: cards: [{ "tag": "01", "title": "...", "body": "..." }])
-- "metrics" (3 big KPI stats: metrics: [{ "value": "85%", "label": "...", "note": "..." }], plus optional bullets)
-- "timeline" (3 or 4 sequential phases: steps: [{ "step": "01", "title": "...", "body": "..." }])
-- "split" (left bullets + right highlight card OR progressItems: [{ "label": "...", "value": 85 }])
-- "comparison" (2 side-by-side columns: columns: [{ "title": "...", "points": ["...", "..."] }, { "title": "...", "points": ["...", "..."] }])
-- "quote" (memorable pull-quote: quote: { "text": "...", "author": "..." })
-- "content" (title, subtitle, 3-5 crisp bullets, plus optional callout)
+  let systemPrompt = '';
+  let userPayload = prompt;
+
+  if (format === 'pptx') {
+    const imageInstructions = includeImages
+      ? `VISUAL IMAGE INSERTION (ENABLED):
+- Include a vivid, clean ENGLISH "imagePrompt" on 3 high-impact slides (for example: Slide 1 as "visual_hero", plus 2 content slides as "visual_split" alternating imageSide "right" and "left").
+- Every "imagePrompt" MUST be in English, describing a crisp editorial photograph, 3D render, or minimalist illustration matching the deck mood and topic — NEVER include text, watermarks, or cluttered labels in the imagePrompt.`
+      : `VISUAL IMAGE INSERTION (DISABLED): Do NOT include imagePrompt; use "hero", "cards", "metrics", "timeline", "comparison", "split", and "content".`;
+
+    const customDesignSection = designPrompt?.trim()
+      ? `\nUSER CUSTOM DESIGN DIRECTION (HIGHEST PRIORITY — FOLLOW CLOSELY):\n"${designPrompt.trim()}"\nYou MUST honor the user's exact colors, dark/light mood, typography ("sans"|"serif"|"mono"), layout pacing, and aesthetic by providing a tailored "customDesign" object with harmonious hex colors.`
+      : `\nIf the user specifies custom colors, brand look, or mood in their prompt, provide a tailored "customDesign" object with valid 6-digit hex colors; otherwise choose the best curated "theme".`;
+
+    systemPrompt = `You are a Principal Presentation Director (Apple Keynote / McKinsey / Canva Pro caliber) for KK Studio.
+${langRule}
+Design a cohesive, executive-grade ${desiredSlides}-slide presentation with sharp storytelling, real domain insights, concrete examples, and zero filler.
+NEVER generate a quote slide — "quote" layout is REMOVED.
+${customDesignSection}
+
+Theme options: "obsidian", "editorial", "ocean", "botanical", "slate", "terracotta", "midnight", "minimal".
+Optional "customDesign" (use whenever the user asks for specific colors, aesthetics, or custom design direction):
+{ "bg": "#HEX", "bgSecondary": "#HEX", "surface": "#HEX", "text": "#HEX", "muted": "#HEX", "accent": "#HEX", "isDark": true|false, "font": "sans"|"serif"|"mono", "styleLabel": "Short Style Name" }
+
+${imageInstructions}
+
+Available slide layouts (NEVER repeat the same layout twice in a row; NO quote layout):
+- "visual_hero": Opening cover with framed AI image on right (eyebrow, punchy title, subtitle, callout, imagePrompt)
+- "hero": Bold typography cover (eyebrow, title, subtitle, callout)
+- "visual_split": Asymmetric split with AI image on one side + structured insights on the other (eyebrow, title, subtitle, 3-4 crisp bullets, optional callout, imagePrompt, imageSide: "left"|"right")
+- "cards": 3 or 4 structured concept/pillar cards (cards: [{ "tag": "01", "title": "...", "body": "..." }])
+- "metrics": 3 standout KPI stats (metrics: [{ "value": "85%", "label": "...", "note": "..." }], plus 1-2 takeaway bullets)
+- "timeline": 3 or 4 sequential roadmap phases (steps: [{ "step": "01", "title": "...", "body": "..." }])
+- "comparison": 2-column A vs B breakdown (columns: [{ "title": "...", "points": ["...", "..."] }, { "title": "...", "points": ["...", "..."] }])
+- "split": Left bullets + right progressItems ([{ "label": "...", "value": 85 }]) or spotlight card
+- "content": Structured headline, subtitle, 3-5 crisp bullets, optional callout
+
+Typography & Craft Rules:
+- Headlines must be crisp and insight-driven (max 8 words — never vague headings like "Introduction" or "Conclusion").
+- Bullets max 14 words each, concrete and scannable.
+- Include useful presenter speaking notes on every slide.
 
 Return ONLY valid JSON (no markdown fences or commentary):
 {
   "deckTitle": "Crisp deck title",
   "theme": "ocean",
+  "customDesign": { "bg": "#0A1727", "bgSecondary": "#132944", "surface": "#132A45", "text": "#F1F7FF", "muted": "#9AB8D8", "accent": "#38BDF8", "isDark": true, "font": "sans", "styleLabel": "Modern Tech" },
   "slides": [
     {
-      "layout": "hero",
+      "layout": "visual_hero",
       "eyebrow": "SHORT CATEGORY TAG",
-      "title": "Main Headline",
-      "subtitle": "Compelling one-line subtitle",
-      "callout": "Short key highlight strip",
-      "notes": "Brief presenter speaking note"
+      "title": "Compelling Headline",
+      "subtitle": "Clear one-line narrative hook",
+      "callout": "Short highlight strip",
+      "imagePrompt": "Crisp modern architectural visualization of clean solar energy campus at golden hour, photorealistic editorial style",
+      "notes": "Opening talking points"
     }
   ]
 }`;
+
+    userPayload = designPrompt?.trim()
+      ? `Presentation Topic & Content:\n${prompt}\n\nCustom Design Style Request:\n${designPrompt.trim()}\n\nTarget Slide Count: ${desiredSlides}`
+      : `${prompt}\n\nTarget Slide Count: ${desiredSlides}`;
+  } else if (format === 'poster') {
+    systemPrompt = `You are a World-Class Graphic Poster Designer (Canva Pro / Behance / Print Studio quality) for KK Studio Poster Studio.
+${langRule}
+Design a striking, clean, modern poster tailored to the user's request and target aspect ratio (${posterAspectRatio}).
+Pick the best visual theme from:
+"editorial_dark" (sleek dark magazine), "neon_pulse" (tech/concert/cyber cyan), "ivory_gallery" (art/museum/warm serif), "botanical_fresh" (eco/nature/wellness green), "sunset_terracotta" (food/coffee/travel warm clay), "ocean_cinema" (film/dramatic deep navy), "swiss_bold" (clean graphic modern white + crimson), "midnight_gold" (luxury/gala/emerald).
+
+Choose the best layout:
+- "hero_bleed": Full-bleed background visual with bold headline, badge, details card & CTA pill
+- "editorial_split": Clean split with vivid focal photo panel + crisp typography section
+- "framed_showcase": Framed rounded hero artwork card + structured event/product details
+- "bold_type": Minimalist typographic graphic poster with strong color contrast
+
+CRITICAL RULES:
+- Copy MUST be punchy, poster-ready, and concise:
+  - badge: 2-4 uppercase words (e.g. "GRAND OPENING", "SUMMER FEST 2026")
+  - headline: 2-7 bold impactful words
+  - subtitle: 1 crisp sentence (max 18 words)
+  - detailsTitle: short label (e.g. "DATE & VENUE", "THỜI GIAN & ĐỊA ĐIỂM", "HIGHLIGHTS")
+  - detailsBody: concrete details (date, time, venue, price, or 2 crisp facts separated by " · ")
+  - ctaText: 2-4 action words (e.g. "RESERVE NOW", "ĐĂNG KÝ NGAY")
+- ALWAYS write a vivid ENGLISH "backgroundImagePrompt" (and optional "featureImagePrompt" for split/framed layouts) describing a high-resolution, art-directed photo/illustration with clean composition and ZERO random text inside the artwork!
+- If the user specifies custom colors, include "bgColor", "bgSecondary", and "accentColor" as valid 6-digit hex codes.
+
+Return ONLY valid JSON (no markdown fences):
+{
+  "posterTitle": "Short poster file name",
+  "theme": "editorial_dark",
+  "layout": "hero_bleed",
+  "badge": "SHORT TAG",
+  "headline": "Bold Impact Headline",
+  "subtitle": "Crisp compelling subline for the poster.",
+  "detailsTitle": "DATE & LOCATION",
+  "detailsBody": "Saturday, Dec 20 · 18:00 · Main Hall",
+  "ctaText": "JOIN FREE",
+  "backgroundImagePrompt": "Dramatic studio editorial photography of ... clean lighting, negative space for typography, no text"
+}`;
+
+    userPayload = designPrompt?.trim()
+      ? `Poster Topic:\n${prompt}\n\nCustom Visual Style:\n${designPrompt.trim()}\n\nAspect Ratio: ${posterAspectRatio}`
+      : `Poster Topic:\n${prompt}\n\nAspect Ratio: ${posterAspectRatio}`;
   } else if (format === 'docx') {
     systemPrompt = `You are a publication-grade document designer for KK Studio Word Studio.
 ${langRule}
@@ -950,7 +1318,6 @@ Include diverse block types so the exported .docx looks professionally designed:
 - Well-written "paragraph" blocks
 - Concise "bullets" and/or "numbered" lists
 - At least ONE practical structured "table" (e.g. schedule, comparison, specs, metrics, or checklist)
-- Optional inspiring "quote" block where fitting
 
 Return ONLY valid JSON (no markdown fences or commentary):
 {
@@ -965,8 +1332,7 @@ Return ONLY valid JSON (no markdown fences or commentary):
     { "kind": "paragraph", "text": "..." },
     { "kind": "bullets", "items": ["...", "..."] },
     { "kind": "h2", "text": "Key Breakdown" },
-    { "kind": "table", "rows": [["Col 1", "Col 2", "Col 3"], ["...", "...", "..."]] },
-    { "kind": "quote", "text": "...", "label": "Author / Source" }
+    { "kind": "table", "rows": [["Col 1", "Col 2", "Col 3"], ["...", "...", "..."]] }
   ]
 }`;
   } else {
@@ -979,7 +1345,7 @@ Requirements:
 - Row 0 MUST be clear column headers (4 to 6 columns).
 - Rows 1..N (6 to 10 meaningful, realistic data rows) with raw numbers (NO currency symbols inside numeric cells so Excel formulas work!).
 - Include real Excel formulas in calculated columns (e.g. "=B2*C2", "=D2-C2", "=ROUND(C2/B2, 2)") AND a final Total/Summary row using "=SUM(...)" / "=AVERAGE(...)".
-- Provide "columnFormats" matching each column: "auto" | "number" | "currency_usd" | "currency_vnd" | "percent" (use "currency_vnd" for Vietnamese VND budgets, "currency_usd" for USD).
+- Provide "columnFormats" matching each column: "auto" | "number" | "currency_usd" | "currency_vnd" | "percent".
 - Provide 3 live-formula "kpis" cards referencing the table cells (e.g. "=SUM(D2:D8)", "=AVERAGE(D2:D8)", "=MAX(D2:D8)").
 - Specify "chartTitle", "chartLabelCol" (0-indexed text column), and "chartValueCol" (0-indexed numeric column) for the live visual bar chart.
 
@@ -1008,9 +1374,9 @@ Return ONLY valid JSON (no markdown fences or commentary):
 
   const { text: raw } = await runCloudAiInference({
     systemPrompt,
-    userPrompt: prompt,
-    maxTokens: 3200,
-    taskType: 'office',
+    userPrompt: userPayload,
+    maxTokens: format === 'pptx' ? 4000 : 3200,
+    taskType: format === 'poster' ? 'poster' : 'office',
     onStatus,
   });
 
@@ -1018,14 +1384,77 @@ Return ONLY valid JSON (no markdown fences or commentary):
   const shortTitle = prompt.trim().split(/\n/)[0].slice(0, 52) || 'AI Document';
 
   if (format === 'pptx') {
-    const { deckTitle, slides } = parseRichSlidesFromAi(raw, shortTitle, prompt);
+    const { deckTitle, slides: rawSlides } = parseRichSlidesFromAi(raw, shortTitle, combinedForLang, includeImages);
+    const slides = includeImages ? await populateSlideAiImages(rawSlides, onStatus, 4) : rawSlides;
     return {
       id: `doc_ai_${crypto.randomUUID().slice(0, 8)}`,
       title: deckTitle || shortTitle,
       format: 'pptx',
       source: 'generated',
       prompt,
+      designPrompt: designPrompt?.trim() || undefined,
       slides,
+      aiEditCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    };
+  }
+
+  if (format === 'poster') {
+    const { title, draft } = parsePosterFromAi(raw, shortTitle, combinedForLang, posterAspectRatio);
+    const pal = POSTER_PALETTES[draft.theme || 'editorial_dark'];
+
+    // Generate real AI poster visual matching the requested aspect ratio!
+    const imgPrompt = draft.featureImagePrompt || draft.backgroundImagePrompt;
+    let generatedUrl: string | undefined;
+    if (imgPrompt && draft.layout !== 'bold_type') {
+      onStatus({
+        phase: 'running',
+        backend: cloudflareAvailable === false ? 'puter' : 'cloudflare',
+        statusText: `Generating AI poster artwork (${posterAspectRatio})...`,
+        modelId: activeCloudModelId,
+        modelLabel: 'FLUX.2 Klein 4B · Poster Artwork',
+      });
+      const imgRes = await generateAiVisual({
+        prompt: imgPrompt,
+        aspectRatio: posterAspectRatio,
+        qualityMode: 'poster',
+        palette: {
+          bg: draft.bgColor || pal.bg,
+          accent: draft.accentColor || pal.accent,
+          secondary: draft.bgSecondary || pal.bgSecondary,
+          isDark: pal.isDark,
+        },
+      });
+      generatedUrl = imgRes.imageDataUrl;
+      onStatus({
+        phase: 'ready',
+        backend: imgRes.source === 'cloudflare' ? 'cloudflare' : imgRes.source === 'puter' ? 'puter' : 'cloudflare',
+        statusText: 'Poster ready — customize images, edit text, and download in 9:16, 1:1, or 16:9.',
+        modelId: activeCloudModelId,
+        modelLabel: activeCloudLabel,
+      });
+    }
+
+    const poster: PosterData = compilePosterDraft(
+      {
+        ...draft,
+        backgroundImageUrl:
+          draft.layout === 'editorial_split' || draft.layout === 'framed_showcase' ? undefined : generatedUrl,
+        featureImageUrl:
+          draft.layout === 'editorial_split' || draft.layout === 'framed_showcase' ? generatedUrl : undefined,
+      },
+      posterAspectRatio
+    );
+
+    return {
+      id: `doc_ai_${crypto.randomUUID().slice(0, 8)}`,
+      title: title || shortTitle,
+      format: 'poster',
+      source: 'generated',
+      prompt,
+      designPrompt: designPrompt?.trim() || undefined,
+      poster,
       aiEditCount: 0,
       createdAt: now,
       updatedAt: now,
@@ -1074,7 +1503,9 @@ export async function editOfficeDocWithAi(params: {
 
   const schemaRule =
     doc.format === 'pptx'
-      ? `Return the FULL revised deck as valid JSON matching: { "deckTitle": "...", "theme": "obsidian|editorial|ocean|botanical|slate|terracotta|midnight|minimal", "slides": [{ "layout": "hero|cards|metrics|timeline|split|comparison|quote|content", "eyebrow": "...", "title": "...", "subtitle": "...", "bullets": [...], "cards": [...], "metrics": [...], "steps": [...], "columns": [...], "quote": {...}, "callout": "...", "notes": "..." }] }. Preserve visual diversity and apply the edit thoroughly.`
+      ? `Return the FULL revised deck as valid JSON matching: { "deckTitle": "...", "theme": "obsidian|editorial|ocean|botanical|slate|terracotta|midnight|minimal", "customDesign": optional { "bg": "#HEX", "bgSecondary": "#HEX", "surface": "#HEX", "text": "#HEX", "muted": "#HEX", "accent": "#HEX", "isDark": boolean, "font": "sans"|"serif"|"mono" }, "slides": [{ "layout": "visual_hero|hero|visual_split|cards|metrics|timeline|split|comparison|content", "eyebrow": "...", "title": "...", "subtitle": "...", "bullets": [...], "cards": [...], "metrics": [...], "steps": [...], "columns": [...], "callout": "...", "imagePrompt": optional English visual prompt when slide needs a new or updated image, "imageSide": "left"|"right", "notes": "..." }] }. NEVER use "quote" layout. Apply the user's edit thoroughly.`
+      : doc.format === 'poster'
+      ? `Return the FULL revised poster as valid JSON matching: { "posterTitle": "...", "theme": "editorial_dark|neon_pulse|ivory_gallery|botanical_fresh|sunset_terracotta|ocean_cinema|swiss_bold|midnight_gold", "layout": "hero_bleed|editorial_split|framed_showcase|bold_type", "badge": "...", "headline": "...", "subtitle": "...", "detailsTitle": "...", "detailsBody": "...", "ctaText": "...", "backgroundImagePrompt": "English visual prompt", "regenerateImage": true|false, "bgColor": optional "#HEX", "accentColor": optional "#HEX" }. Set regenerateImage to true ONLY if the user asks to change/regenerate the poster image or visual scene.`
       : doc.format === 'docx'
       ? `Return the FULL revised document as valid JSON matching: { "theme": "executive|editorial|academic|botanical|minimal", "categoryBadge": "...", "docTitle": "...", "docSubtitle": "...", "authorLine": "...", "blocks": [{ "kind": "h1|h2|paragraph|callout|bullets|numbered|table|quote|divider", ... }] }.`
       : `Return the FULL revised spreadsheet as valid JSON matching: { "title": "...", "subtitle": "...", "sheetName": "...", "theme": "emerald|cobalt|slate|amber|rose", "totalRowIndex": number, "columnFormats": [...], "kpis": [...], "chartTitle": "...", "chartLabelCol": 0, "chartValueCol": number, "rows": [[...]] }. Keep Excel formulas accurate.`;
@@ -1082,19 +1513,39 @@ export async function editOfficeDocWithAi(params: {
   const { text: raw } = await runCloudAiInference({
     systemPrompt: `You are KK Studio Office AI designer & editor. Apply the user's requested edit cleanly and aesthetically. ${langRule} Output ONLY valid JSON (no markdown fences). ${schemaRule}`,
     userPrompt: `Current file ("${doc.title}"):\n${currentSerialized}\n\nRequested edit:\n${instruction}`,
-    maxTokens: 3200,
-    taskType: 'office',
+    maxTokens: doc.format === 'pptx' ? 4000 : 3200,
+    taskType: doc.format === 'poster' ? 'poster' : 'office',
     onStatus,
   });
 
   const now = Date.now();
   if (doc.format === 'pptx') {
     const existingTheme = doc.slides?.[0]?.theme || 'obsidian';
-    const { deckTitle, slides } = parseRichSlidesFromAi(raw, doc.title, instruction);
-    const keepTheme = /theme|color|màu|giao diện|phong cách|dark|light|sáng|tối/i.test(instruction);
-    const finalSlides = keepTheme
-      ? slides
-      : slides.map((s) => ({ ...s, theme: normalizeSlideTheme(existingTheme) }));
+    const existingCustomDesign = doc.slides?.[0]?.customDesign;
+    const { deckTitle, slides: parsedSlides, customDesign } = parseRichSlidesFromAi(raw, doc.title, instruction, true);
+    const wantsNewStyle =
+      Boolean(customDesign) || /theme|color|màu|giao diện|phong cách|dark|light|sáng|tối|design|thiết kế|palette/i.test(instruction);
+    const wantsNewImages = /image|photo|picture|visual|ảnh|hình|minh họa/i.test(instruction);
+
+    // Carry over existing slide images unless user asked to regenerate images or slide has a different prompt
+    const mergedSlides = parsedSlides.map((s, idx) => {
+      const prevSlide = doc.slides?.[idx];
+      const prevImgEl = prevSlide?.elements?.find((e) => e.kind === 'image' && e.imageUrl);
+      const nextElements = (s.elements || []).map((el) => {
+        if (el.kind === 'image' && !el.imageUrl && prevImgEl?.imageUrl && !wantsNewImages) {
+          return { ...el, imageUrl: prevImgEl.imageUrl };
+        }
+        return el;
+      });
+      return {
+        ...s,
+        theme: wantsNewStyle ? s.theme : normalizeSlideTheme(existingTheme),
+        customDesign: wantsNewStyle ? customDesign : existingCustomDesign,
+        elements: nextElements,
+      };
+    });
+
+    const finalSlides = await populateSlideAiImages(mergedSlides, onStatus, 3);
     return {
       ...doc,
       title: deckTitle || doc.title,
@@ -1103,6 +1554,48 @@ export async function editOfficeDocWithAi(params: {
       updatedAt: now,
     };
   }
+
+  if (doc.format === 'poster' && doc.poster) {
+    const parsedObj = extractJsonObject(raw);
+    const wantsImgRegen =
+      Boolean(parsedObj?.regenerateImage) ||
+      /image|photo|picture|background|visual|ảnh|hình|nền mới/i.test(instruction);
+    const { title, draft } = parsePosterFromAi(raw, doc.title, instruction, doc.poster.aspectRatio);
+    const prevImgUrl =
+      doc.poster.backgroundImageUrl ||
+      doc.poster.elements.find((e) => e.kind === 'image' && e.imageUrl)?.imageUrl;
+
+    let imgUrl = prevImgUrl;
+    if (wantsImgRegen && (draft.featureImagePrompt || draft.backgroundImagePrompt)) {
+      const pal = POSTER_PALETTES[draft.theme || doc.poster.theme];
+      const gen = await generateAiVisual({
+        prompt: draft.featureImagePrompt || draft.backgroundImagePrompt || title,
+        aspectRatio: doc.poster.aspectRatio,
+        qualityMode: 'poster',
+        palette: { bg: pal.bg, accent: pal.accent, secondary: pal.bgSecondary, isDark: pal.isDark },
+      });
+      imgUrl = gen.imageDataUrl;
+    }
+
+    const isSplit = draft.layout === 'editorial_split' || draft.layout === 'framed_showcase';
+    const nextPoster = compilePosterDraft(
+      {
+        ...draft,
+        backgroundImageUrl: isSplit || draft.layout === 'bold_type' ? undefined : imgUrl,
+        featureImageUrl: isSplit ? imgUrl : undefined,
+      },
+      doc.poster.aspectRatio
+    );
+
+    return {
+      ...doc,
+      title: title || doc.title,
+      poster: nextPoster,
+      aiEditCount: doc.aiEditCount + 1,
+      updatedAt: now,
+    };
+  }
+
   if (doc.format === 'docx') {
     const { title, word } = parseRichWordFromAi(raw, doc.title);
     return {
@@ -1197,7 +1690,7 @@ WHY_AND_HOW:
 <clear step-by-step explanation of why this answer is correct and how to solve the problem>`,
     userPrompt: userText,
     imageDataUrl,
-    maxTokens: 1800,
+    maxTokens: 2000,
     taskType: 'homework',
     onStatus,
   });
@@ -1299,7 +1792,7 @@ HOW_TO_DO:
 HOW_TO_IMPROVE:
 <actionable tips, common mistakes to avoid, and concrete practice actions to improve>`,
     userPrompt,
-    maxTokens: 2000,
+    maxTokens: 2200,
     taskType: 'lesson',
     onStatus,
   });

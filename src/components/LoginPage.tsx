@@ -2,16 +2,20 @@ import { useState, type FormEvent } from 'react';
 import {
   BookOpen,
   BookOpenCheck,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   Gamepad2,
   Loader2,
   Moon,
+  ShieldCheck,
   Sparkles,
   Sun,
 } from 'lucide-react';
 import { t } from '../i18n/strings';
 import { signInAccount, signUpAccount } from '../services/firebaseService';
 import type { Language, ThemeMode, UserProfile } from '../types/app';
+import { evaluatePasswordStrength } from '../utils/security';
 import { CreditsFooter } from './CreditsFooter';
 
 interface LoginPageProps {
@@ -34,8 +38,11 @@ export function LoginPage({
   const [displayName, setDisplayName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+
+  const pwStrength = mode === 'signup' ? evaluatePasswordStrength(password, lang) : null;
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -182,6 +189,8 @@ export function LoginPage({
                   <input
                     id="auth-name-input"
                     type="text"
+                    autoComplete="name"
+                    maxLength={64}
                     className="glass-input"
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
@@ -198,6 +207,8 @@ export function LoginPage({
                 <input
                   id="auth-email-input"
                   type="email"
+                  autoComplete="email"
+                  maxLength={120}
                   className="glass-input"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -210,16 +221,49 @@ export function LoginPage({
                 <label htmlFor="auth-password-input" className="field-label">
                   {copy.passwordLabel}
                 </label>
-                <input
-                  id="auth-password-input"
-                  type="password"
-                  className="glass-input"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••"
-                  minLength={6}
-                  required
-                />
+                <div className="password-input-wrap">
+                  <input
+                    id="auth-password-input"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
+                    className="glass-input"
+                    style={{ paddingRight: 40 }}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={mode === 'signup' ? '••••••••' : '••••••'}
+                    minLength={mode === 'signup' ? 8 : 6}
+                    maxLength={128}
+                    required
+                  />
+                  <button
+                    id="auth-toggle-password-btn"
+                    type="button"
+                    className="password-eye-btn"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                  </button>
+                </div>
+
+                {mode === 'signup' && pwStrength && password.length > 0 && (
+                  <div className="pw-strength-box" aria-live="polite">
+                    <div className="pw-strength-bars">
+                      {[1, 2, 3, 4].map((lvl) => (
+                        <span
+                          key={lvl}
+                          className={`pw-bar ${pwStrength.score >= lvl ? `lvl-${pwStrength.score}` : ''}`}
+                        />
+                      ))}
+                    </div>
+                    <div className="pw-strength-meta">
+                      <span className="pw-strength-label">
+                        <ShieldCheck size={12} /> {pwStrength.label}
+                      </span>
+                      <span className="pw-strength-hint">{pwStrength.hint}</span>
+                    </div>
+                  </div>
+                )}
               </div>
 
               <button
